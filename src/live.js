@@ -35,7 +35,7 @@ async function fetchAll(build, what) {
 export async function loadCurriculum() {
   const [ph, tp] = await Promise.all([
     sb.from('phases').select('id, name, color, position').order('position'),
-    sb.from('topics').select('id, phase_id, position, title, summary, minutes, kinds, milestone, video_url, resources').order('position'),
+    sb.from('topics').select('id, phase_id, position, title, summary, minutes, kinds, milestone, milestone_check, video_url, resources').order('position'),
   ])
   fail(ph.error, 'Loading phases'); fail(tp.error, 'Loading topics')
   if (!ph.data.length || !tp.data.length) return // nothing seeded yet: keep the built-in list
@@ -44,10 +44,14 @@ export async function loadCurriculum() {
     id: t.id, n: i + 1, phase: t.phase_id, title: t.title, summary: t.summary, mins: t.minutes,
     kinds: t.kinds?.length ? t.kinds : ['read'], milestone: t.milestone || undefined,
     video: t.video_url || null, resources: Array.isArray(t.resources) ? t.resources : [],
+    check: t.milestone && t.milestone_check ? t.milestone_check : null,
   })))
 }
 
-const mapBatch = b => ({ id: b.id, name: b.name, kind: b.kind, start: b.start_date, duration: b.duration, seats: b.seats, open: b.open_for_signup })
+const mapBatch = b => ({ id: b.id, name: b.name, kind: b.kind, start: b.start_date, duration: b.duration, seats: b.seats, open: b.open_for_signup, status: b.status || 'upcoming', startedAt: b.started_at || null, endedAt: b.ended_at || null })
+
+const mapScan = r => (r ? { checkedAt: r.checked_at, ok: r.ok, error: r.error, commits: r.commit_count, lastCommitAt: r.last_commit_at, lastCommitSha: r.last_commit_sha, lastCommitMsg: r.last_commit_message } : null)
+const mapMs = rows => Object.fromEntries(rows.map(m => [m.topic_id, { done: m.done, doneAt: m.done_at, detail: m.detail, checkedAt: m.checked_at }]))
 
 // ---------------------------------------------------------------------------
 // Loading data
@@ -60,21 +64,27 @@ export async function loadProfile(userId) {
 
 // What a signed-in learner needs: their batch, their completions and their batch's average.
 export async function loadLearnerStore(profile) {
-  const { data: enr, error } = await sb.from('enrolments').select('id, batch_id, access, final_score').eq('user_id', profile.id).maybeSingle()
+  const { data: enr, error } = await sb.from('enrolments').select('id, batch_id, access, final_score, github_repo').eq('user_id', profile.id).maybeSingle()
   fail(error, 'Loading your enrolment')
   if (!enr) return { gate: 'no-batch' }
   if (!enr.access) return { gate: 'paused' }
-  const [b, c, st] = await Promise.all([
+  const [b, c, st, rs, ms] = await Promise.all([
     sb.from('batches').select('*').eq('id', enr.batch_id).single(),
     sb.from('completions').select('topic_id').eq('user_id', profile.id),
     sb.rpc('my_batch_stats'),
+    sb.from('repo_scans').select('*').eq('enrolment_id', enr.id).maybeSingle(),
+    sb.from('milestone_results').select('topic_id, done, done_at, detail, checked_at').eq('enrolment_id', enr.id),
   ])
   fail(b.error, 'Loading your batch'); fail(c.error, 'Loading your progress'); fail(st.error, 'Loading batch progress')
+  fail(rs.error, 'Loading your repo check'); fail(ms.error, 'Loading your milestones')
   const myDone = c.data.map(x => x.topic_id).filter(id => UNITS.some(u => u.id === id))
   const stats = st.data?.[0]
+  const batch = mapBatch(b.data)
+  if (batch.status === 'ended') return { gate: 'ended', batch, done: myDone.length }
   return {
-    batches: [mapBatch(b.data)],
-    students: [{ id: 'me', batch: enr.batch_id, name: profile.full_name || nameFromEmail(profile.email), email: profile.email, done: myDone.length, status: 'Active', access: true, lastActive: dayOf(profile.last_active_at), quiz: enr.final_score }],
+    batches: [batch],
+    students: [{ id: 'me', batch: enr.batch_id, name: profile.full_name || nameFromEmail(profile.email), email: profile.email, done: myDone.length, status: 'Active', access: true, lastActive: dayOf(profile.last_active_at), quiz: enr.final_score,
+      repo: enr.github_repo, scan: mapScan(rs.data), ms: mapMs(ms.data) }],
     myDone,
     batchAvg: stats && stats.learners ? Math.round((Number(stats.avg_done) / UNITS.length) * 100) : null,
     signups: [],
@@ -83,13 +93,19 @@ export async function loadLearnerStore(profile) {
 
 // Everything the admin screens show, from live tables.
 export async function loadAdminStore() {
-  const [batches, enrolments, profiles, completions, requests] = await Promise.all([
+  const [batches, enrolments, profiles, completions, requests, scans, results] = await Promise.all([
     fetchAll(() => sb.from('batches').select('*').order('start_date', { ascending: false }), 'Loading batches'),
-    fetchAll(() => sb.from('enrolments').select('id, batch_id, email, user_id, access, final_score, created_at').order('created_at'), 'Loading learners'),
+    fetchAll(() => sb.from('enrolments').select('id, batch_id, email, user_id, access, final_score, created_at, github_repo').order('created_at'), 'Loading learners'),
     fetchAll(() => sb.from('profiles').select('id, email, full_name, role, last_active_at'), 'Loading profiles'),
     fetchAll(() => sb.from('completions').select('user_id, topic_id, completed_at'), 'Loading progress'),
     fetchAll(() => sb.from('signup_requests').select('*').order('created_at', { ascending: false }), 'Loading sign-ups'),
+    fetchAll(() => sb.from('repo_scans').select('*').order('enrolment_id'), 'Loading repo checks'),
+    fetchAll(() => sb.from('milestone_results').select('enrolment_id, topic_id, done, done_at, detail, checked_at').order('enrolment_id').order('topic_id'), 'Loading milestones'),
   ])
+  const scanBy = new Map(scans.map(r => [r.enrolment_id, r]))
+  const msBy = new Map()
+  for (const m of results) { if (!msBy.has(m.enrolment_id)) msBy.set(m.enrolment_id, []); msBy.get(m.enrolment_id).push(m) }
+  const lastScanAt = scans.reduce((a, r) => (r.checked_at > a ? r.checked_at : a), '') || null
   const prof = new Map(profiles.map(p => [p.id, p]))
   const byUser = new Map()
   for (const c of completions) {
@@ -107,34 +123,36 @@ export async function loadAdminStore() {
       name: p?.full_name || nameFromEmail(e.email), email: e.email,
       done: done.length, status: p?.last_active_at ? 'Active' : 'Invited', access: e.access,
       lastActive: dayOf(p?.last_active_at), quiz: e.final_score,
+      repo: e.github_repo, scan: mapScan(scanBy.get(e.id)), ms: mapMs(msBy.get(e.id) || []),
     }
   })
   const signups = requests.map(r => ({ id: r.id, name: r.full_name, email: r.email, phone: r.phone, batch: r.batch_id, status: r.status, at: r.created_at }))
-  return { batches: batches.map(mapBatch), students, doneBy, signups, myDone: [] }
+  return { batches: batches.map(mapBatch), students, doneBy, signups, myDone: [], lastScanAt }
 }
 
 // Open batches for the public sign-up page.
 export async function loadPublicStore() {
   const { data, error } = await sb.rpc('open_batches')
   fail(error, 'Loading open batches')
-  return { batches: data.map(b => ({ ...mapBatch({ ...b, open_for_signup: true }), taken: b.taken })), students: [], signups: [], myDone: [] }
+  return { batches: data.map(b => ({ ...mapBatch({ ...b, open_for_signup: true }), status: 'upcoming', taken: b.taken })), students: [], signups: [], myDone: [] }
 }
 
 // ---------------------------------------------------------------------------
 // Actions
 // ---------------------------------------------------------------------------
-async function callInvite(body) {
+async function callApi(path, body, what) {
   const { data: { session } } = await sb.auth.getSession()
   if (!session) throw new Error('Your session ended. Please sign in again.')
-  const res = await fetch('/api/invite', {
+  const res = await fetch(path, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${session.access_token}` },
     body: JSON.stringify(body),
   })
   const out = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(out.error || `Invite failed (${res.status})`)
-  return out.results || []
+  if (!res.ok) throw new Error(out.error || `${what} failed (${res.status})`)
+  return out
 }
+const callInvite = async body => (await callApi('/api/invite', body, 'Invite')).results || []
 
 // reload: fetches the screen's data again after a change. setStore: for instant updates.
 export function makeLiveActions({ reload, setStore, userId }) {
@@ -177,6 +195,23 @@ export function makeLiveActions({ reload, setStore, userId }) {
       if ('seats' in patch) row.seats = patch.seats
       return run(sb.from('batches').update(row).eq('id', id), 'Saving the batch')
     },
+
+    // Batch status. Starting sets day 1 (the start date); ending locks learners out until it is reopened.
+    startBatch: (id, start) => run(sb.from('batches').update({ status: 'running', start_date: start }).eq('id', id), 'Starting the batch'),
+    endBatch: id => run(sb.from('batches').update({ status: 'ended' }).eq('id', id), 'Ending the batch'),
+    reopenBatch: id => run(sb.from('batches').update({ status: 'running' }).eq('id', id), 'Reopening the batch'),
+
+    // Project repos. The database cleans up the address and clears old results when it changes.
+    setRepo: async (sid, repo) => {
+      const { data, error } = await sb.from('enrolments').update({ github_repo: repo?.trim() || null }).eq('id', sid).select('github_repo').single()
+      fail(error, 'Saving the repo'); await reload(); return data.github_repo
+    },
+    setMyRepo: async repo => {
+      const { data, error } = await sb.rpc('set_my_repo', { p_repo: repo?.trim() || null })
+      fail(error, 'Saving your repo'); await reload(); return data
+    },
+    // Runs the GitHub check now (server side, see api/scan-repos.js). Pass { enrolmentId } or { batchId } to check fewer.
+    scanNow: async (opts = {}) => { const out = await callApi('/api/scan-repos', opts, 'Repo check'); await reload(); return out },
 
     setAccess: (sid, v) => run(sb.from('enrolments').update({ access: v }).eq('id', sid), 'Changing access'),
 

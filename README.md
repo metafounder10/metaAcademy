@@ -7,7 +7,9 @@ The app runs in two modes:
 - **Live mode** (when Supabase keys are set): real sign-ins, batches, learners added by email with an invite email, saved progress, and an admin dashboard on live data.
 - **Demo mode** (no keys): the same screens on made-up sample data kept in the browser. The hosted preview uses this.
 
-Not real yet: online payments (the public sign-up saves a request that an admin approves), real course links and quizzes, and GitHub milestone checks.
+Also in live mode: admins start and end batches, topics open day by day across the batch's length, and each learner's GitHub project repo is checked every night for that day's milestone files and commits.
+
+Not real yet: online payments (the public sign-up saves a request that an admin approves), real course links and quizzes. The milestone checks are placeholders to be edited (see "Repo milestone checks" below).
 
 ## Addresses in live mode
 
@@ -32,7 +34,8 @@ You need a free Supabase account (database and sign-in) and a free Vercel accoun
 1. In the project, open **SQL Editor** and click **New query**.
 2. Open `supabase/migrations/20261214000001_init.sql` from this repository, copy all of it, paste it in and click **Run**. It should say "Success. No rows returned".
 3. Do the same with `supabase/migrations/20261214000002_seed_curriculum.sql`. This adds the 6 phases and 22 topics.
-4. Check **Table Editor**: you should see `phases`, `topics`, `profiles`, `batches`, `enrolments`, `completions` and `signup_requests`.
+4. Do the same with `supabase/migrations/20261214000003_batch_status_pacing_repos.sql`. This adds batch start/end, day-by-day unlocking, the repo field and the milestone checks. Run the files in this order, each once.
+5. Check **Table Editor**: you should see `phases`, `topics`, `profiles`, `batches`, `enrolments`, `completions`, `signup_requests`, `repo_scans` and `milestone_results`.
 
 ### 3. Sign-in settings
 
@@ -65,8 +68,15 @@ Set the sender name to `metaAcademy`. Under **Email Templates** you can reword t
    | `SUPABASE_SERVICE_ROLE_KEY` | The **service_role** or **secret** key | Secret. Tick "Sensitive". Used only by the server function that sends invites |
 
    Optional: `SITE_URL` = your live address, used in invite links (defaults to the address the admin is using).
+
+   For the nightly repo check, add two more (see "Set up the repo check" below for how to make the token):
+
+   | Name | Value | Notes |
+   |------|-------|-------|
+   | `GITHUB_TOKEN` | A fine-grained GitHub token, read-only, public repositories | Secret. Tick "Sensitive" |
+   | `CRON_SECRET` | Any long random text, for example from a password manager's generator | Secret. Vercel sends it with the nightly run so nobody else can trigger it |
 4. Click **Deploy**.
-5. Production branch: this work is on branch `claude/project-thread-rythzc`. In Vercel **Settings > Git**, set **Production Branch** to that name (or merge it into `main` first and keep `main`). Then **Deployments > Redeploy**.
+5. Production branch: this work is on branch `claude/project-thread-zifsg5`. In Vercel **Settings > Git**, set **Production Branch** to that name (or merge it into `main` first and keep `main`). Then **Deployments > Redeploy**.
 6. Copy your address (like `https://metaacademy.vercel.app`) into Supabase step 3.2.
 
 Any time you change an environment variable in Vercel, redeploy so it takes effect.
@@ -90,6 +100,45 @@ To make another admin later, add them the same way and run the same line with th
 3. Sign in as that learner at `/`, mark a topic complete, then check the admin dashboard and the learner's row.
 4. Switch the learner's access off in the batch page; their next sign-in shows "access paused".
 
+### 8. Set up the repo check
+
+The app reads each learner's public GitHub repo once a night and marks the milestones it finds. It only reads; it never writes to a repo.
+
+1. Make the token. Signed in to GitHub as **metafounder10**: **Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token**.
+   - Name: `metaAcademy repo check`. Expiration: up to a year (put a reminder to renew it).
+   - **Repository access: Public repositories (read-only)**. Add no permissions.
+   - Generate, copy it once, and paste it straight into Vercel as `GITHUB_TOKEN`. Don't paste it anywhere else.
+2. Add `CRON_SECRET` in Vercel (any long random text), then redeploy.
+3. The schedule is in `vercel.json`: `0 17 * * *` UTC, which is about 10:30 PM India time. On Vercel's free plan a daily job runs once a day at some point within that hour.
+4. To check right away, use **Check repos now** on the admin dashboard, a batch page or a learner. It runs the same check.
+5. Interns must keep their project repos **public**. A private repo shows "Repo not found" in admin.
+
+Without a token the check still runs, but GitHub allows only 60 reads an hour, which covers a handful of learners.
+
+## Running a batch
+
+- **New batch** starts as **Upcoming**. Its end date follows from the start date and length (22 days, 2 months = 60 days, 3 months = 90 days).
+- **Start batch** on the batch page sets Day 1 (today by default) and opens the course to its learners. The dashboard reminds you when an upcoming batch's start date has passed.
+- Topics open one at a time, spread evenly: on a 22-day batch one a day; on 2 or 3 months, roughly every 3 or 4 days. Learners can't mark a topic before its day. Dates follow India time.
+- "Behind" is measured against the topics open so far: 1 to 2 topics behind shows "A little behind", 3 or more shows "Behind" and puts the learner under **Needs attention**.
+- **End batch** locks learners out (their progress and milestones are kept) and stops repo checks for that batch. **Reopen** undoes it. Ending is manual; the dashboard flags running batches past their end date.
+
+## Repo milestone checks
+
+Learners link their repo on their **Progress** page (or an admin adds it on the learner). Each night, for running batches, the app checks the milestones of topics that have opened and aren't found yet. Once found, a milestone stays found. Changing a learner's repo clears their results so the new repo is checked from scratch.
+
+What each topic checks is in the `milestone_check` column of the `topics` table. The current values are placeholders. Edit them in **Table Editor > topics**, for example:
+
+```json
+{ "files": ["README.md", "docs/plan.md", "src/"], "min_commits": 8, "min_pull_requests": 1 }
+```
+
+- `files`: paths that must exist on the repo's main branch. `data/*.csv` matches any CSV in `data/`; `src/**/*.py` matches in any subfolder; a path ending in `/` means a folder with at least one file.
+- `min_commits`: commits on the main branch. `min_pull_requests`: pull requests opened, merged or not.
+- Leave the column empty for a topic with no repo milestone.
+
+The checker is `api/scan-repos.js` with the rules in `lib/repoScan.js`; `npm test` runs its tests.
+
 ## Editing course content
 
 Topics live in the `topics` table (Supabase **Table Editor > topics**). Changes show the next time a page loads.
@@ -108,6 +157,7 @@ Keep the `id` values (`u1` to `u22`): learners' progress is stored against them.
 
 - Row-level security in the database: learners read and change only their own progress, see only their own batch, and can't mark topics while their access is off. Admins see and manage everything.
 - Each batch is held to its seat count by the database.
+- Learners can open the course only while their batch is **running** and their access is on. Ended batches lock everyone in them out.
 - Invites are sent by `api/invite.js`, a Vercel server function. It checks the caller is an admin, adds the enrolment, and sends the Supabase invite. Adding someone again before they first sign in sends a fresh sign-in email.
 - Public sign-ups go into `signup_requests`. Visitors can add a request but can't read any. Admins add or decline them under **Sign-ups**.
 
@@ -119,6 +169,7 @@ cp .env.example .env.local   # fill in the two VITE_ values for live mode, or le
 npm run dev                  # http://localhost:5173
 npm run build                # production build into dist/
 npm run build:preview        # demo as one self-contained index.html in dist-preview/
+npm test                     # tests for the repo checker
 ```
 
 The invite button needs the server function, which `npm run dev` doesn't run. Use `npx vercel dev` for that, or test invites on the deployed site.
@@ -127,6 +178,8 @@ The invite button needs the server function, which `npm run dev` doesn't run. Us
 
 - `supabase/migrations/`: tables, security rules and the curriculum seed
 - `api/invite.js`: server function that adds learners and sends invites
+- `api/scan-repos.js`, `lib/repoScan.js`: the nightly GitHub milestone check (also run by **Check repos now**)
+- `vercel.json`: page routes and the nightly schedule
 - `src/LiveApp.jsx`: live mode (sign-in, set password, loading data per screen)
 - `src/live.js`: Supabase client, data loading and the live actions
 - `src/App.jsx`, `src/mockApi.js`: demo mode with sample data

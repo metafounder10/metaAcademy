@@ -3,5 +3,7 @@
   "framework": "vite",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "functions": { "api/scan-repos.js": { "maxDuration": 60 } },
+  "crons": [{ "path": "/api/scan-repos", "schedule": "0 17 * * *" }],
   "rewrites": [{ "source": "/((?!api/).*)", "destination": "/index.html" }]
 }

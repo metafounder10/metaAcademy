@@ -37,8 +37,9 @@ export default async function handler(req, res) {
   if (emails.length > 200) return res.status(400).json({ error: 'Add at most 200 addresses at a time.' })
   if (requestId && !UUID.test(String(requestId))) return res.status(400).json({ error: 'Bad sign-up request id.' })
 
-  const { data: batch } = await sb.from('batches').select('id, name, seats').eq('id', batchId).maybeSingle()
+  const { data: batch } = await sb.from('batches').select('id, name, seats, status').eq('id', batchId).maybeSingle()
   if (!batch) return res.status(404).json({ error: 'That batch no longer exists.' })
+  if (batch.status === 'ended') return res.status(400).json({ error: `${batch.name} has ended. Reopen it, or add these learners to another batch.` })
   const { count } = await sb.from('enrolments').select('id', { count: 'exact', head: true }).eq('batch_id', batchId)
   let taken = count || 0
 

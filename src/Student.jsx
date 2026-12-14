@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react'
-import { PHASES, UNITS, schedule, durationOf, fmtDate, today, isoOf, pct, paceOf } from './data.js'
+import { PHASES, UNITS, schedule, durationOf, fmtDate, today, isoOf, pct, paceOf, paceNote, opened, dayOf, endOf, parseISO, milestonesOf, describeCheck } from './data.js'
 import { Icon, Logo, Ring, Bar, Avatar, Pill, KIND, kindIcon } from './ui.jsx'
 
 export function StudentSignIn({ onSignIn, onJoin }) {
@@ -41,11 +41,13 @@ export function Student({ store, act, onSignOut }) {
   const [open, setOpen] = useState(null)
   const doneSet = useMemo(() => new Set(store.myDone), [store.myDone])
   const dates = useMemo(() => schedule(batch.start, batch.duration), [batch])
+  const n = opened(batch) // topics open today
+  const running = batch.status === 'running'
 
   const toggle = id => act.toggleUnit(id, doneSet.has(id))
 
   const go = t => { setTab(t); setOpen(null); window.scrollTo(0, 0) }
-  const ctx = { me, batch, doneSet, dates, toggle, openUnit: id => { setOpen(id); window.scrollTo(0, 0) } }
+  const ctx = { me, batch, doneSet, dates, n, running, toggle, act, openUnit: id => { setOpen(id); window.scrollTo(0, 0) } }
 
   return (
     <div className="app learner">
@@ -67,33 +69,43 @@ export function Student({ store, act, onSignOut }) {
   )
 }
 
-const nextUnit = doneSet => UNITS.find(u => !doneSet.has(u.id)) || UNITS[UNITS.length - 1]
+// The first open topic not done yet; when everything open is done, the next topic to open.
+const nextUnit = (doneSet, n = UNITS.length) => UNITS.slice(0, n).find(u => !doneSet.has(u.id)) || UNITS.find(u => !doneSet.has(u.id)) || UNITS[UNITS.length - 1]
+const dayFmt = { weekday: 'short', day: 'numeric', month: 'short' }
 const phaseOf = id => PHASES.find(p => p.id === id)
 
 export function Course({ ctx }) {
-  const { me, batch, doneSet, dates, openUnit } = ctx
-  const nu = nextUnit(doneSet), p = pct(doneSet.size)
+  const { me, batch, doneSet, dates, openUnit, n, running } = ctx
+  const nu = nextUnit(doneSet, n), p = pct(doneSet.size)
+  const nuOpen = nu.n <= n
   const ms = [...UNITS].reverse().find(u => u.milestone && doneSet.has(u.id))
   const dur = durationOf(batch.duration)
   const hour = new Date().getHours()
+  const pace = paceOf(me, batch), day = dayOf(batch)
+  const lede = batch.status === 'upcoming'
+    ? `Your batch starts on ${fmtDate(parseISO(batch.start), { weekday: 'long', day: 'numeric', month: 'long' })}. The first topic opens that day, then one more on each scheduled day.`
+    : !nuOpen && doneSet.size < UNITS.length
+      ? `You're up to date: all ${n} open topics are done. Day ${nu.n} opens on ${fmtDate(dates[nu.n - 1], dayFmt)}.`
+      : `You have finished ${doneSet.size} of ${UNITS.length} topics. ${pace.gap ? `Your batch is on Day ${Math.min(pace.due, UNITS.length)}, so you are ${pace.gap} topic${pace.gap > 1 ? 's' : ''} behind.` : 'You are on schedule.'}`
   return (
     <main>
       <section className="band hero-l">
         <div className="wrap hero-grid">
           <div>
-            <p className="eyebrow">{batch.name} · {dur.label} plan</p>
+            <p className="eyebrow">{batch.name} · {dur.label} plan{day ? ` · Day ${day}` : ''}</p>
             <h1>Good {hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}, {me.name.split(' ')[0]}</h1>
-            <p className="lede">You have finished {doneSet.size} of {UNITS.length} topics. Up next is Day {nu.n}, scheduled for {fmtDate(dates[nu.n - 1], { weekday: 'short', day: 'numeric', month: 'short' })}.</p>
-            <button className="continue" onClick={() => openUnit(nu.id)}>
+            <p className="lede">{lede}</p>
+            <button className="continue" onClick={() => nuOpen && openUnit(nu.id)} disabled={!nuOpen}>
               <span className="cdot" style={{ background: phaseOf(nu.phase).color }} />
-              <span><small>Continue · Day {nu.n}</small><b>{nu.title}</b><em>{nu.summary}</em></span>
-              <Icon n="arrow" s={22} />
+              <span><small>{nuOpen ? `Continue · Day ${nu.n}` : `Opens ${fmtDate(dates[nu.n - 1], dayFmt)} · Day ${nu.n}`}</small><b>{nu.title}</b><em>{nu.summary}</em></span>
+              <Icon n={nuOpen ? 'arrow' : 'lock'} s={22} />
             </button>
           </div>
           <div className="hero-stat">
             <Ring value={p} size={150} stroke={14} label="complete" />
+            {running && <Pill tone={pace.tone}>{pace.label}</Pill>}
             <div className="ms"><Icon n="git" /><span><small>Current milestone</small><b>{ms ? ms.milestone : 'Not started yet'}</b></span></div>
-            <div className="ms"><Icon n="clock" /><span><small>Batch ends</small><b>{fmtDate(dates[dates.length - 1], { day: 'numeric', month: 'short', year: 'numeric' })}</b></span></div>
+            <div className="ms"><Icon n="clock" /><span><small>Batch ends</small><b>{fmtDate(endOf(batch), { day: 'numeric', month: 'short', year: 'numeric' })}</b></span></div>
           </div>
         </div>
       </section>
@@ -110,10 +122,10 @@ export function Course({ ctx }) {
             <h2><span className="dot lg" style={{ background: ph.color }} />{ph.name}</h2>
             <div className="units">
               {UNITS.filter(u => u.phase === ph.id).map(u => {
-                const done = doneSet.has(u.id), cur = u.id === nu.id && !done
+                const done = doneSet.has(u.id), cur = u.id === nu.id && !done && nuOpen, locked = u.n > n
                 return (
-                  <button key={u.id} className={`unit${done ? ' done' : ''}${cur ? ' cur' : ''}`} onClick={() => openUnit(u.id)}>
-                    <span className="day" style={{ '--c': ph.color }}>{done ? <Icon n="check" w={3} /> : u.n}</span>
+                  <button key={u.id} className={`unit${done ? ' done' : ''}${cur ? ' cur' : ''}${locked ? ' locked' : ''}`} onClick={() => !locked && openUnit(u.id)} disabled={locked} aria-label={locked ? `Day ${u.n}: ${u.title}, opens ${fmtDate(dates[u.n - 1], dayFmt)}` : undefined}>
+                    <span className="day" style={{ '--c': ph.color }}>{done ? <Icon n="check" w={3} /> : locked ? <Icon n="lock" s={16} /> : u.n}</span>
                     <span className="ubody">
                       <b>{u.title}</b>
                       <em>{u.summary}</em>
@@ -125,7 +137,7 @@ export function Course({ ctx }) {
                     </span>
                     <span className="uside">
                       <small>Day {u.n} · {fmtDate(dates[u.n - 1])}</small>
-                      {done ? <Pill tone="good">Completed</Pill> : cur ? <Pill tone="accent">Up next</Pill> : <Pill>Not started</Pill>}
+                      {done ? <Pill tone="good">Completed</Pill> : locked ? <Pill>Opens {fmtDate(dates[u.n - 1])}</Pill> : cur ? <Pill tone="accent">Up next</Pill> : u.n < nu.n || u.n <= n ? <Pill tone="ok">Open</Pill> : <Pill>Not started</Pill>}
                     </span>
                   </button>
                 )
@@ -139,9 +151,10 @@ export function Course({ ctx }) {
 }
 
 export function Topic({ id, ctx, onBack }) {
-  const { doneSet, dates, toggle, openUnit } = ctx
+  const { me, doneSet, dates, toggle, openUnit, n, running } = ctx
   const u = UNITS.find(x => x.id === id), ph = phaseOf(u.phase), done = doneSet.has(u.id)
-  const prev = UNITS[u.n - 2], next = UNITS[u.n]
+  const prev = UNITS[u.n - 2], next = UNITS[u.n] && UNITS[u.n].n <= n ? UNITS[u.n] : null
+  const mr = me.ms?.[u.id]
   const steps = u.kinds.includes('quiz')
     ? ['Answer 40 multiple-choice questions', 'Score 60% or more to pass', 'See your score straight away']
     : ['Go through the material below', u.kinds.includes('do') ? 'Do the hands-on exercise' : 'Note down two things you learned', u.milestone ? 'Push your work to your project repo' : 'Mark this topic complete']
@@ -175,16 +188,19 @@ export function Topic({ id, ctx, onBack }) {
         <aside>
           <div className={`complete-card${done ? ' is-done' : ''}`}>
             {done ? <><span className="big-check"><Icon n="check" s={30} w={3} /></span><b>Completed</b><small>Nice work. This counts toward your certificate.</small>
-              <button className="btn ghost block" onClick={() => toggle(u.id)}>Mark as not done</button></>
-              : <><b>Finished this topic?</b><small>Mark it complete to move your progress on.</small>
-                <button className="btn primary block" onClick={() => toggle(u.id)}><Icon n="check" />Mark as complete</button></>}
+              {running && <button className="btn ghost block" onClick={() => toggle(u.id)}>Mark as not done</button>}</>
+              : running ? <><b>Finished this topic?</b><small>Mark it complete to move your progress on.</small>
+                <button className="btn primary block" onClick={() => toggle(u.id)}><Icon n="check" />Mark as complete</button></>
+              : <><b>Not open yet</b><small>You can mark topics complete once your batch has started.</small></>}
           </div>
           {u.milestone && (
             <div className="side-card">
               <p className="small muted">Project milestone</p>
               <b><Icon n="git" s={16} /> {u.milestone}</b>
-              <div className="check-row"><span className={done ? 'ok' : 'wait'} />{done ? 'Found in your repo' : 'Waiting for your commit'}</div>
-              <p className="small muted">The app checks your project repo for this step.</p>
+              <div className="check-row"><span className={mr?.done ? 'ok' : 'wait'} />{mr?.done ? 'Found in your repo' : !me.repo ? 'Link your repo first' : mr ? 'Not found yet' : 'Waiting for the next check'}</div>
+              {u.check && <p className="small muted">The app looks for {describeCheck(u.check)} on your repo's main branch.</p>}
+              {mr && !mr.done && mr.detail && <p className="small">{mr.detail}</p>}
+              <p className="small muted">{me.repo ? <>Checked every night{me.scan?.checkedAt ? `; last on ${new Date(me.scan.checkedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}. Your repo: {me.repo}</> : 'Add your GitHub repo on the Progress page.'}</p>
             </div>
           )}
           <div className="side-card">
@@ -201,17 +217,18 @@ export function Topic({ id, ctx, onBack }) {
 }
 
 export function Progress({ ctx, store }) {
-  const { me, batch, doneSet, dates } = ctx
+  const { me, batch, doneSet, running } = ctx
   const p = pct(doneSet.size), pace = paceOf(me, batch)
   const peers = store.students.filter(s => s.batch === batch.id && s.status === 'Active')
   const avg = store.batchAvg != null ? store.batchAvg : peers.length ? Math.round(peers.reduce((a, s) => a + pct(s.done), 0) / peers.length) : p
   const mins = UNITS.filter(u => doneSet.has(u.id)).reduce((a, u) => a + u.mins, 0)
-  const left = Math.max(0, Math.round((dates[dates.length - 1] - today()) / 864e5))
+  const left = Math.max(0, Math.round((endOf(batch) - today()) / 864e5))
+  const m = milestonesOf(me, batch)
   return (
     <main className="wrap progress">
       <h1>Your progress</h1>
       <div className="prog-top">
-        <div className="card ring-card"><Ring value={p} size={170} stroke={16} label="of the course" /><Pill tone={pace.tone}>{pace.label}</Pill></div>
+        <div className="card ring-card"><Ring value={p} size={170} stroke={16} label="of the course" /><Pill tone={pace.tone}>{pace.label}</Pill>{running && paceNote(pace) && <small className="muted">{paceNote(pace)}</small>}</div>
         <div className="stats">
           {[['Topics done', `${doneSet.size} / ${UNITS.length}`], ['Learning time', `${Math.round(mins / 60)} h`], ['Days left in batch', left], ['Batch average', `${avg}%`]].map(([l, v]) => (
             <div className="stat" key={l}><small>{l}</small><b>{v}</b></div>
@@ -231,15 +248,54 @@ export function Progress({ ctx, store }) {
         </section>
         <section className="card">
           <h2>Project milestones</h2>
+          <MyRepo ctx={ctx} />
+          <p className="small muted">{m.found.length} of {m.due.length} due milestones found in your repo.</p>
           <ul className="timeline">
-            {UNITS.filter(u => u.milestone).map(u => (
-              <li key={u.id} className={doneSet.has(u.id) ? 'ok' : ''}><span className="tdot">{doneSet.has(u.id) && <Icon n="check" s={12} w={3} />}</span>
-                <span><b>{u.milestone}</b><small>Day {u.n} · {u.title}</small></span></li>
-            ))}
+            {m.all.map(u => {
+              const r = me.ms?.[u.id], isDue = m.due.includes(u)
+              return (
+                <li key={u.id} className={r?.done ? 'ok' : ''}><span className="tdot">{r?.done && <Icon n="check" s={12} w={3} />}</span>
+                  <span><b>{u.milestone}</b><small>Day {u.n} · {r?.done ? 'Found in your repo' : isDue ? (r?.detail || 'Not found yet') : `Looks for ${describeCheck(u.check)}`}</small></span></li>
+              )
+            })}
           </ul>
         </section>
       </div>
     </main>
+  )
+}
+
+// The learner links (or changes) their own GitHub project repo.
+function MyRepo({ ctx }) {
+  const { me, act, batch } = ctx
+  const [edit, setEdit] = useState(!me.repo)
+  const [val, setVal] = useState(me.repo || '')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const save = async e => {
+    e.preventDefault(); setBusy(true); setErr('')
+    let r
+    try { r = await act.setMyRepo(val) } catch (x) { setErr(x.message) }
+    setBusy(false); if (r !== undefined) setEdit(false)
+  }
+  if (batch.status === 'ended') return me.repo ? <p className="small">Repo: {me.repo}</p> : null
+  return edit ? (
+    <form className="repo-form" onSubmit={save}>
+      <label htmlFor="my-repo">Your GitHub project repo</label>
+      <div className="repo-row">
+        <input id="my-repo" placeholder="your-username/client-hub" value={val} onChange={e => setVal(e.target.value)} required />
+        <button className="btn primary sm" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+        {me.repo && <button type="button" className="btn ghost sm" onClick={() => { setEdit(false); setVal(me.repo); setErr('') }}>Cancel</button>}
+      </div>
+      {err && <small className="bad-text">{err}</small>}
+      <small className="muted">Paste the repo's GitHub link or type owner/name. Keep it public so the nightly check can read it. Changing it starts the checks again.</small>
+    </form>
+  ) : (
+    <div className="repo-line">
+      <a href={`https://github.com/${me.repo}`} target="_blank" rel="noopener noreferrer"><Icon n="git" s={16} />{me.repo}</a>
+      <button className="linkbtn" onClick={() => setEdit(true)}>Change</button>
+      <small className="muted">{me.scan ? (me.scan.ok ? `Checked ${new Date(me.scan.checkedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}${me.scan.lastCommitAt ? ` · last commit ${new Date(me.scan.lastCommitAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : ''}` : me.scan.error) : 'Not checked yet. It is read every night.'}</small>
+    </div>
   )
 }
 

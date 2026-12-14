@@ -413,3 +413,38 @@ a.player { text-decoration: none }
 .results li small { color: var(--muted) }
 .row-btns { display: flex; gap: 6px; flex-wrap: wrap }
 .side-who { margin: auto 0 6px; word-break: break-all }
+
+/* Round 3: batch status, pacing and repo milestones */
+.unit.locked { opacity: .62; cursor: not-allowed; background: var(--panel2) }
+.unit.locked:hover { border-color: var(--line); transform: none }
+.unit.locked .day { color: var(--muted) }
+.continue:disabled { cursor: default; opacity: .9 }
+.continue:disabled > svg { background: var(--panel2); color: var(--muted) }
+.hero-stat > .pill { justify-self: center }
+.notice.hint { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: color-mix(in srgb, var(--accent) 14%, transparent) }
+.ahead h1 .pill { vertical-align: middle; font-size: 13px; margin-left: 6px }
+.bc-day { color: var(--ink); font-weight: 600 }
+small.sub { display: block; color: var(--muted); font-size: 12px; margin-top: 3px }
+.ms-cell { display: grid }
+.minis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 12px 0 }
+.minis > div { background: var(--panel2); border-radius: 12px; padding: 10px 12px; display: grid }
+.minis small, .minis em { color: var(--muted); font-size: 12px; font-style: normal }
+.minis b { font-size: 22px; font-family: var(--head) }
+.scanbtn { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end }
+.scanbtn small { max-width: 320px; text-align: right }
+.repo-form { display: grid; gap: 6px; margin: 6px 0 10px }
+.repo-form input { min-width: 0; flex: 1 }
+.repo-row, .repo-form:not(:has(.repo-row)) { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+.repo-line { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 6px 0 }
+.repo-line a { display: inline-flex; align-items: center; gap: 6px; font-weight: 600 }
+.bad-text { color: light-dark(#b3352b, #ff9a90) }
+.msl { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 2px }
+.msl li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line) }
+.msl li > span:nth-child(2) { flex: 1; display: grid }
+.msl small { color: var(--muted) }
+.msl li.ok .tdot { background: var(--good); border-color: var(--good); color: #fff }
+.msl li.due .tdot { border-color: var(--accent) }
+.daygrid .x, .legend .x { opacity: .45 }
+.planlist div.is-open small { color: var(--ink) }
+.planlist div > span { flex: 1 }
+.repo-form > small.bad-text { flex-basis: 100% }

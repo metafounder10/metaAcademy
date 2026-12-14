@@ -8,6 +8,7 @@ import { Student } from './Student.jsx'
 import { Admin } from './Admin.jsx'
 import { PublicSite } from './Public.jsx'
 import { Icon, Logo, Bar } from './ui.jsx'
+import { UNITS } from './data.js'
 
 const routeOf = () => {
   const p = location.pathname.replace(/\/+$/, '')
@@ -184,7 +185,7 @@ function LearnerLive({ userId, notify, onSignOut, nav }) {
     const profile = await loadProfile(userId)
     if (!profile) return setState({ gate: 'no-profile' })
     const st = await loadLearnerStore(profile)
-    if (st.gate) return setState({ gate: st.gate, profile })
+    if (st.gate) return setState({ gate: st.gate, profile, info: st })
     setStore(st); setState({ profile })
     sb.rpc('touch_last_active').then(() => {})
   }, [userId])
@@ -193,6 +194,12 @@ function LearnerLive({ userId, notify, onSignOut, nav }) {
 
   if (state.loading) return <Loading text="Loading your course…" />
   if (state.error) return <Gate title="Something went wrong" onSignOut={onSignOut}><p className="notice bad">{state.error}</p><button className="btn primary block" onClick={() => location.reload()}>Try again</button></Gate>
+  if (state.gate === 'ended') return (
+    <Gate title="Your batch has ended" onSignOut={onSignOut}>
+      <p className="muted">{state.info.batch.name} ended{state.info.batch.endedAt ? ` on ${new Date(state.info.batch.endedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}` : ''}. You finished {state.info.done} of {UNITS.length} topics.</p>
+      <p className="muted">Course access is closed now. If you need more time, please contact the metaAcademy team.</p>
+    </Gate>
+  )
   if (state.gate === 'paused') return <Gate title="Your access is paused" onSignOut={onSignOut}><p className="muted">Your course access is switched off for now. Please contact the metaAcademy team.</p></Gate>
   if (state.gate) return (
     <Gate title={state.profile?.role === 'admin' ? 'This is an admin account' : 'You are not in a batch yet'} onSignOut={onSignOut}>
