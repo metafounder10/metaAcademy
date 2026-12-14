@@ -397,3 +397,19 @@ button.who:hover b { text-decoration: underline }
   .stack td:empty { display: none }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important } }
+
+/* Live mode additions */
+.vframe { aspect-ratio: 16 / 9; border-radius: 18px; overflow: hidden; margin: 18px 0 6px; background: #10223a }
+.vframe iframe { width: 100%; height: 100%; border: 0; display: block }
+a.player { text-decoration: none }
+.toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 100; background: #10223a; color: #fff; padding: 12px 18px; border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,.25); max-width: min(92vw, 560px); display: flex; gap: 12px; align-items: center; font-size: 14px }
+.toast.bad { background: #8a1c3b }
+.toast button { background: none; border: 0; color: inherit; cursor: pointer; opacity: .8; font: inherit }
+.loading { min-height: 60vh; display: grid; place-content: center; justify-items: center; gap: 10px; color: var(--muted) }
+.notice { padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--sky) 14%, transparent); font-size: 14px; margin: 8px 0 }
+.notice.bad { background: color-mix(in srgb, #e0457b 16%, transparent) }
+.results { list-style: none; padding: 0; margin: 8px 0; max-height: 260px; overflow: auto; font-size: 14px }
+.results li { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line, rgba(127,127,127,.2)) }
+.results li small { color: var(--muted) }
+.row-btns { display: flex; gap: 6px; flex-wrap: wrap }
+.side-who { margin: auto 0 6px; word-break: break-all }

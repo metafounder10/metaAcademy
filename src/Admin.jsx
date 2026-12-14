@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react'
-import { PHASES, UNITS, DURATIONS, SEATS, PRICE, schedule, durationOf, fmtDate, parseISO, today, isoOf, pct, paceOf, milestoneOf, currentUnit } from './data.js'
+import { PHASES, UNITS, DURATIONS, SEATS, PRICE, schedule, durationOf, fmtDate, parseISO, today, isoOf, pct, paceOf, milestoneOf, currentUnit, nextIn, milestoneIn } from './data.js'
 import { Icon, Logo, Ring, Bar, Avatar, Pill, Modal, ago } from './ui.jsx'
+import { doneIdsOf } from './mockApi.js'
 
 export function AdminSignIn({ onSignIn }) {
   return (
@@ -22,11 +23,11 @@ export function AdminSignIn({ onSignIn }) {
 
 const NAV = [['dash', 'Dashboard', 'chart'], ['batches', 'Batches', 'layers'], ['learners', 'Learners', 'users'], ['signups', 'Sign-ups and payments', 'card']]
 
-export function Admin({ store, setStore, onSignOut }) {
+export function Admin({ store, act, onSignOut, who }) {
   const [view, setView] = useState({ v: 'dash' })
   const [learner, setLearner] = useState(null)
   const go = v => { setView(v); window.scrollTo(0, 0) }
-  const ctx = { store, setStore, go, showLearner: setLearner }
+  const ctx = { store, act, go, showLearner: setLearner }
   return (
     <div className="admin">
       <aside className="side">
@@ -36,6 +37,7 @@ export function Admin({ store, setStore, onSignOut }) {
             <button key={id} className={view.v === id || (id === 'batches' && view.v === 'batch') ? 'on' : ''} onClick={() => go({ v: id })}><Icon n={ic} />{l}</button>
           ))}
         </nav>
+        {who && <p className="small muted side-who">{who}</p>}
         <button className="side-out" onClick={onSignOut}><Icon n="out" />Sign out</button>
       </aside>
       <main className="amain">
@@ -57,15 +59,16 @@ const statusOf = b => {
 }
 
 export function Dashboard({ ctx }) {
-  const { store, go, showLearner } = ctx
+  const { store, act, go, showLearner } = ctx
   const active = store.students.filter(s => s.status === 'Active')
   const running = store.batches.filter(b => statusOf(b) === 'Running')
   const inRunning = active.filter(s => running.some(b => b.id === s.batch))
   const avg = inRunning.length ? Math.round(inRunning.reduce((a, s) => a + pct(s.done), 0) / inRunning.length) : 0
   const behind = inRunning.filter(s => paceOf(s, batchOf(store, s.batch)).label === 'Behind')
-  const byPhase = PHASES.map(ph => ({ ph, n: inRunning.filter(s => s.done < UNITS.length && currentUnit(s.done).phase === ph.id).length }))
+  const byPhase = PHASES.map(ph => ({ ph, n: inRunning.filter(s => nextIn(doneIdsOf(store, s))?.phase === ph.id).length }))
   const maxP = Math.max(1, ...byPhase.map(x => x.n))
-  const revenue = store.students.filter(s => batchOf(store, s.batch).kind === 'Public').length * PRICE
+  const revenue = store.students.filter(s => batchOf(store, s.batch)?.kind === 'Public').length * PRICE
+  const pending = store.signups.filter(s => s.status === 'pending')
   const recent = [...inRunning].filter(s => s.done > 0).sort((a, b) => (b.lastActive || '').localeCompare(a.lastActive || '') || b.done - a.done).slice(0, 6)
   return (
     <>
@@ -76,7 +79,7 @@ export function Dashboard({ ctx }) {
           ['Batches running', running.length, `${store.batches.length} in total`],
           ['Average progress', `${avg}%`, 'Running batches'],
           ['Behind schedule', behind.length, '3 or more topics behind', 'hot'],
-          ['Fees collected', '₹' + (revenue / 100000).toFixed(1) + 'L', `${store.signups.length} sign-ups this week`]].map(([l, v, s, hot]) => (
+          act.live ? ['Sign-up requests', pending.length, 'Waiting to be added'] : ['Fees collected', '₹' + (revenue / 100000).toFixed(1) + 'L', `${store.signups.length} sign-ups this week`]].map(([l, v, s, hot]) => (
           <div key={l} className={`kpi${hot ? ' hot' : ''}`}><small>{l}</small><b>{v}</b><em>{s}</em></div>
         ))}
       </div>
@@ -95,7 +98,7 @@ export function Dashboard({ ctx }) {
           <p className="muted small">Learners 3 or more topics behind their batch schedule</p>
           <ul className="people">
             {behind.slice(0, 6).map(s => (
-              <li key={s.id}><button onClick={() => showLearner(s.id)}><Avatar name={s.name} s={30} /><span><b>{s.name}</b><small>{batchOf(store, s.batch).name} · Day {s.done + 1}</small></span><Pill tone="bad">Behind</Pill></button></li>
+              <li key={s.id}><button onClick={() => showLearner(s.id)}><Avatar name={s.name} s={30} /><span><b>{s.name}</b><small>{batchOf(store, s.batch).name} · {s.done} of {UNITS.length} done</small></span><Pill tone="bad">Behind</Pill></button></li>
             ))}
             {!behind.length && <li className="muted">Everyone is on track.</li>}
           </ul>
@@ -110,16 +113,20 @@ export function Dashboard({ ctx }) {
           <h2>Recent activity</h2>
           <ul className="feed">
             {recent.map(s => (
-              <li key={s.id}><Avatar name={s.name} s={28} /><span><b>{s.name}</b> completed <b>Day {s.done}: {UNITS[s.done - 1].title}</b><small>{batchOf(store, s.batch).name} · {ago(s.lastActive)}</small></span></li>
+              <li key={s.id}><Avatar name={s.name} s={28} /><span><b>{s.name}</b> is at <b>{s.done} of {UNITS.length} topics</b><small>{batchOf(store, s.batch).name} · active {ago(s.lastActive).toLowerCase()}</small></span></li>
             ))}
+            {!recent.length && <li className="muted">No activity yet.</li>}
           </ul>
         </section>
         <section className="card">
           <h2>New web sign-ups</h2>
           <ul className="feed">
-            {store.signups.slice(0, 5).map((s, i) => (
+            {act.live ? pending.slice(0, 5).map(s => (
+              <li key={s.id}><Avatar name={s.name} s={28} /><span><b>{s.name}</b> asked to join{batchOf(store, s.batch) ? <> <b>{batchOf(store, s.batch).name}</b></> : ' a batch'}<small>{new Date(s.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</small></span></li>
+            )) : store.signups.slice(0, 5).map((s, i) => (
               <li key={i}><Avatar name={s.name} s={28} /><span><b>{s.name}</b> paid ₹{s.amount.toLocaleString('en-IN')} and joined <b>{batchOf(store, s.batch).name}</b><small>{s.mins < 60 ? `${s.mins} min ago` : `${Math.round(s.mins / 60)} h ago`}</small></span></li>
             ))}
+            {act.live && !pending.length && <li className="muted">No requests waiting.</li>}
           </ul>
           <button className="linkbtn" onClick={() => go({ v: 'signups' })}>See all sign-ups</button>
         </section>
@@ -130,8 +137,8 @@ export function Dashboard({ ctx }) {
 
 function BatchCard({ b, store, onOpen }) {
   const ss = store.students.filter(s => s.batch === b.id)
-  const act = ss.filter(s => s.status === 'Active')
-  const avg = act.length ? Math.round(act.reduce((a, s) => a + pct(s.done), 0) / act.length) : 0
+  const actv = ss.filter(s => s.status === 'Active')
+  const avg = actv.length ? Math.round(actv.reduce((a, s) => a + pct(s.done), 0) / actv.length) : 0
   const dates = schedule(b.start, b.duration), st = statusOf(b)
   return (
     <button className="bcard" onClick={onOpen}>
@@ -145,14 +152,15 @@ function BatchCard({ b, store, onOpen }) {
 }
 
 export function Batches({ ctx, create }) {
-  const { store, setStore, go } = ctx
+  const { store, act, go } = ctx
   const [creating, setCreating] = useState(!!create)
   return (
     <>
       <header className="ahead"><div><h1>Batches</h1><p className="muted">Up to {SEATS} learners per batch. Each batch runs the same course over the length you choose.</p></div>
         <button className="btn primary" onClick={() => setCreating(true)}><Icon n="plus" />New batch</button></header>
       <div className="bgrid">{store.batches.map(b => <BatchCard key={b.id} b={b} store={store} onOpen={() => go({ v: 'batch', id: b.id })} />)}</div>
-      {creating && <NewBatch onClose={() => setCreating(false)} onCreate={b => { setStore(s => ({ ...s, batches: [...s.batches, b] })); setCreating(false); go({ v: 'batch', id: b.id }) }} />}
+      {!store.batches.length && <p className="muted">No batches yet. Create the first one to start adding learners.</p>}
+      {creating && <NewBatch onClose={() => setCreating(false)} onCreate={async b => { const id = await act.createBatch(b); if (id) { setCreating(false); go({ v: 'batch', id }) } }} />}
     </>
   )
 }
@@ -174,11 +182,12 @@ function DurationPicker({ value, onChange, start }) {
 
 function NewBatch({ onClose, onCreate }) {
   const t = today()
+  const [busy, setBusy] = useState(false)
   const [f, setF] = useState({ name: 'Public cohort 3', kind: 'Public', start: isoOf(new Date(t.getFullYear(), t.getMonth() + 1, 1)), duration: 'm2', seats: SEATS, open: true })
   const set = (k, v) => setF(x => ({ ...x, [k]: v }))
   return (
     <Modal title="New batch" onClose={onClose} wide>
-      <form className="form" onSubmit={e => { e.preventDefault(); onCreate({ ...f, id: 'b' + Date.now(), seats: Number(f.seats) || SEATS }) }}>
+      <form className="form" onSubmit={async e => { e.preventDefault(); setBusy(true); await onCreate({ ...f, seats: Number(f.seats) || SEATS }); setBusy(false) }}>
         <div className="frow">
           <div><label htmlFor="nb-name">Batch name</label><input id="nb-name" value={f.name} onChange={e => set('name', e.target.value)} required /></div>
           <div><label htmlFor="nb-kind">Type</label>
@@ -191,25 +200,25 @@ function NewBatch({ onClose, onCreate }) {
         <label>Programme length</label>
         <DurationPicker value={f.duration} onChange={v => set('duration', v)} start={f.start} />
         <label className="toggle"><input type="checkbox" checked={f.open} onChange={e => set('open', e.target.checked)} /> Open for web sign-ups (paid learners are added here until it is full)</label>
-        <div className="mfoot"><button type="button" className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" type="submit">Create batch</button></div>
+        <div className="mfoot"><button type="button" className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" type="submit" disabled={busy}>{busy ? 'Creating…' : 'Create batch'}</button></div>
       </form>
     </Modal>
   )
 }
 
 export function BatchDetail({ ctx, id }) {
-  const { store, setStore, go, showLearner } = ctx
-  const b = batchOf(store, id)
+  const { store, act, go, showLearner } = ctx
+  const b = batchOf(store, id) || { id, name: 'Batch', kind: '', start: '2026-01-01', duration: 'd22', seats: 0 }
   const [q, setQ] = useState('')
   const [inviting, setInviting] = useState(false)
   const [plan, setPlan] = useState(false)
   const ss = store.students.filter(s => s.batch === id)
   const list = ss.filter(s => (s.name + s.email).toLowerCase().includes(q.toLowerCase()))
   const dates = schedule(b.start, b.duration)
-  const upd = patch => setStore(s => ({ ...s, batches: s.batches.map(x => (x.id === id ? { ...x, ...patch } : x)) }))
-  const setAccess = (sid, v) => setStore(s => ({ ...s, students: s.students.map(x => (x.id === sid ? { ...x, access: v } : x)) }))
-  const act = ss.filter(s => s.status === 'Active')
-  const avg = act.length ? Math.round(act.reduce((a, s) => a + pct(s.done), 0) / act.length) : 0
+  const upd = patch => act.updateBatch(id, patch)
+  const setAccess = (sid, v) => act.setAccess(sid, v)
+  const actv = ss.filter(s => s.status === 'Active')
+  const avg = actv.length ? Math.round(actv.reduce((a, s) => a + pct(s.done), 0) / actv.length) : 0
   return (
     <>
       <button className="back" onClick={() => go({ v: 'batches' })}><Icon n="back" />All batches</button>
@@ -218,7 +227,7 @@ export function BatchDetail({ ctx, id }) {
         <button className="btn primary" onClick={() => setInviting(true)}><Icon n="mail" />Add learners by email</button>
       </header>
       <div className="kpis">
-        {[['Seats filled', `${ss.length}/${b.seats}`], ['Active', act.length], ['Invited, not started', ss.length - act.length], ['Average progress', `${avg}%`]].map(([l, v]) => <div key={l} className="kpi"><small>{l}</small><b>{v}</b></div>)}
+        {[['Seats filled', `${ss.length}/${b.seats}`], ['Active', actv.length], ['Invited, not started', ss.length - actv.length], ['Average progress', `${avg}%`]].map(([l, v]) => <div key={l} className="kpi"><small>{l}</small><b>{v}</b></div>)}
       </div>
       <section className="card">
         <div className="card-head"><h2>Programme length</h2>
@@ -233,9 +242,7 @@ export function BatchDetail({ ctx, id }) {
           <div className="search"><Icon n="search" s={16} /><input aria-label="Search learners" placeholder="Search name or email" value={q} onChange={e => setQ(e.target.value)} /></div></div>
         <LearnerTable list={list} store={store} onOpen={showLearner} onAccess={setAccess} />
       </section>
-      {inviting && <Invite b={b} free={b.seats - ss.length} onClose={() => setInviting(false)} onAdd={emails => {
-        setStore(s => ({ ...s, students: [...s.students, ...emails.map((e, i) => ({ id: `${id}-n${Date.now()}${i}`, batch: id, name: e.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()), email: e, done: 0, status: 'Invited', access: true, lastActive: null, quiz: null }))] }))
-      }} />}
+      {inviting && <Invite b={b} free={b.seats - ss.length} live={act.live} onClose={() => setInviting(false)} onAdd={emails => act.addLearners(id, emails)} />}
     </>
   )
 }
@@ -249,14 +256,14 @@ function LearnerTable({ list, store, onOpen, onAccess, showBatch }) {
           <thead><tr><th>Learner</th>{showBatch && <th>Batch</th>}<th>Progress</th><th>Current topic</th><th>Milestone</th><th>Pace</th><th>Last active</th>{onAccess && <th>Access</th>}</tr></thead>
           <tbody>
             {list.slice(0, n).map(s => {
-              const b = batchOf(store, s.batch), pc = paceOf(s, b), cu = currentUnit(s.done)
+              const b = batchOf(store, s.batch), pc = paceOf(s, b), ds = doneIdsOf(store, s), cu = nextIn(ds)
               return (
                 <tr key={s.id}>
                   <td><button className="who" onClick={() => onOpen(s.id)}><Avatar name={s.name} s={30} /><span><b>{s.name}</b><small>{s.email}</small></span></button></td>
                   {showBatch && <td>{b.name}</td>}
                   <td><span className="tprog"><Bar value={pct(s.done)} color="var(--accent)" /><small>{pct(s.done)}%</small></span></td>
-                  <td>{s.done >= UNITS.length ? 'Finished' : `Day ${cu.n}: ${cu.title}`}</td>
-                  <td>{milestoneOf(s.done)}</td>
+                  <td>{!cu ? 'Finished' : `Day ${cu.n}: ${cu.title}`}</td>
+                  <td>{milestoneIn(ds)}</td>
                   <td><Pill tone={pc.tone}>{pc.label}</Pill></td>
                   <td>{ago(s.lastActive)}</td>
                   {onAccess && <td><label className="switch"><input type="checkbox" checked={s.access} onChange={e => onAccess(s.id, e.target.checked)} aria-label={`Course access for ${s.name}`} /><span /></label></td>}
@@ -272,22 +279,34 @@ function LearnerTable({ list, store, onOpen, onAccess, showBatch }) {
   )
 }
 
-function Invite({ b, free, onClose, onAdd }) {
+const RESULT = { added: 'Added', invited: 'Invite sent', existing: 'Sign-in email sent', resent: 'Sign-in email sent again', added_no_email: 'Added, email failed', skipped: 'Not added' }
+
+function Invite({ b, free, live, onClose, onAdd }) {
   const [txt, setTxt] = useState('')
-  const [done, setDone] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [results, setResults] = useState(null)
   const emails = [...new Set(txt.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(x => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)))]
+  const added = results ? results.filter(r => r.status !== 'skipped').length : 0
   return (
     <Modal title={`Add learners to ${b.name}`} onClose={onClose}>
-      {done ? (
-        <div className="form"><p><b>{done} learners added</b> with course access. They show as Invited until they first sign in.</p>
-          <p className="muted small">In this demo no invite emails go out.</p>
+      {results ? (
+        <div className="form">
+          <p><b>{added} of {results.length} added</b> with course access. They show as Invited until they first sign in.</p>
+          {!live && <p className="muted small">In this demo no invite emails go out.</p>}
+          {live && <ul className="results">{results.map(r => <li key={r.email}><span>{r.email}{r.message && <><br /><small>{r.message}</small></>}</span><Pill tone={r.status === 'skipped' || r.status === 'added_no_email' ? 'bad' : 'good'}>{RESULT[r.status] || r.status}</Pill></li>)}</ul>}
           <div className="mfoot"><button className="btn primary" onClick={onClose}>Done</button></div></div>
       ) : (
-        <form className="form" onSubmit={e => { e.preventDefault(); const add = emails.slice(0, free); onAdd(add); setDone(add.length) }}>
+        <form className="form" onSubmit={async e => {
+          e.preventDefault(); setBusy(true)
+          const r = await onAdd(live ? emails : emails.slice(0, free))
+          setBusy(false)
+          if (r) setResults(r)
+        }}>
           <label htmlFor="inv">Email addresses</label>
           <textarea id="inv" rows="6" value={txt} onChange={e => setTxt(e.target.value)} placeholder={'one per line, or separated by commas\nasha.k@example.com\nravi.m@example.com'} />
           <p className="small muted">{emails.length} valid {emails.length === 1 ? 'address' : 'addresses'} · {free} seats free{emails.length > free ? `. Only the first ${free} will be added.` : ''}</p>
-          <div className="mfoot"><button type="button" className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" type="submit" disabled={!emails.length || free <= 0}>Give access</button></div>
+          {live && <p className="small muted">Each person gets an invite email to set their password. Adding someone again before they sign in sends a fresh sign-in email.</p>}
+          <div className="mfoot"><button type="button" className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" type="submit" disabled={busy || !emails.length || (!live && free <= 0)}>{busy ? 'Adding…' : live ? 'Add and send invites' : 'Give access'}</button></div>
         </form>
       )}
     </Modal>
@@ -317,11 +336,12 @@ export function Learners({ ctx }) {
 }
 
 export function LearnerModal({ ctx, id, onClose }) {
-  const { store, setStore } = ctx
+  const { store, act } = ctx
   const s = store.students.find(x => x.id === id)
+  if (!s) return null
   const b = batchOf(store, s.batch), pc = paceOf(s, b), dates = schedule(b.start, b.duration)
-  const move = bid => setStore(st => ({ ...st, students: st.students.map(x => (x.id === id ? { ...x, batch: bid } : x)) }))
-  const doneIds = s.id === 'me' ? new Set(store.myDone) : new Set(UNITS.slice(0, s.done).map(u => u.id))
+  const move = bid => act.moveLearner(id, bid)
+  const doneIds = doneIdsOf(store, s)
   return (
     <Modal title="Learner" onClose={onClose} wide>
       <div className="lm">
@@ -329,7 +349,7 @@ export function LearnerModal({ ctx, id, onClose }) {
         <div className="lm-facts">
           <div><small>Batch</small><select aria-label="Move to batch" value={s.batch} onChange={e => move(e.target.value)}>{store.batches.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
           <div><small>Pace</small><Pill tone={pc.tone}>{pc.label}</Pill></div>
-          <div><small>Current milestone</small><b>{milestoneOf(doneIds.size)}</b></div>
+          <div><small>Current milestone</small><b>{milestoneIn(doneIds)}</b></div>
           <div><small>Final assessment</small><b>{s.quiz ? `${s.quiz}%` : 'Not taken'}</b></div>
           <div><small>Last active</small><b>{ago(s.lastActive)}</b></div>
         </div>
@@ -347,7 +367,8 @@ export function LearnerModal({ ctx, id, onClose }) {
 }
 
 export function Signups({ ctx }) {
-  const { store, setStore } = ctx
+  const { store, act } = ctx
+  if (act.live) return <LiveSignups ctx={ctx} />
   const open = store.batches.filter(b => b.open)
   const total = store.signups.reduce((a, s) => a + s.amount, 0)
   return (
@@ -370,12 +391,60 @@ export function Signups({ ctx }) {
           <thead><tr><th>Name</th><th>Email</th><th>Batch</th><th>Amount</th><th>Status</th></tr></thead>
           <tbody>{store.signups.map((s, i) => (
             <tr key={i}><td>{s.name}</td><td>{s.email}</td>
-              <td><select aria-label={`Batch for ${s.name}`} value={s.batch} onChange={e => setStore(st => ({ ...st, signups: st.signups.map((x, j) => (j === i ? { ...x, batch: e.target.value } : x)), students: st.students.map(x => (x.email === s.email ? { ...x, batch: e.target.value } : x)) }))}>{store.batches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select></td>
+              <td><select aria-label={`Batch for ${s.name}`} value={s.batch} onChange={e => act.moveSignup(i, e.target.value)}>{store.batches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select></td>
               <td>₹{s.amount.toLocaleString('en-IN')}</td><td><Pill tone="good">Paid</Pill></td></tr>
           ))}</tbody>
         </table></div>
         <p className="small muted">Sample payments. A real payment gateway gets connected later.</p>
       </section>
+    </>
+  )
+}
+
+// Live mode: payments are not on yet, so web sign-ups wait here as requests.
+function LiveSignups({ ctx }) {
+  const { store, act } = ctx
+  const [pick, setPick] = useState({})
+  const [busy, setBusy] = useState(null)
+  const [msg, setMsg] = useState(null)
+  const open = store.batches.filter(b => b.open)
+  const pending = store.signups.filter(s => s.status === 'pending')
+  const done = store.signups.filter(s => s.status !== 'pending')
+  const fallback = (open[0] || store.batches[0])?.id || ''
+  const add = async r => {
+    setBusy(r.id); setMsg(null)
+    const res = await act.approveSignup(r, pick[r.id] || r.batch || fallback)
+    setBusy(null)
+    if (res) setMsg(res.map(x => `${x.email}: ${RESULT[x.status] || x.status}${x.message ? ` (${x.message})` : ''}`).join(' · '))
+  }
+  const when = at => new Date(at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+  return (
+    <>
+      <header className="ahead"><div><h1>Sign-ups</h1><p className="muted">People who signed up on the website. Payments are not switched on yet, so add each person to a batch yourself. They then get an invite email.</p></div></header>
+      <div className="kpis">
+        {[['Waiting', pending.length], ['Added', done.filter(s => s.status === 'added').length], ['Open batches', open.length], ['Course fee (later)', '₹' + PRICE.toLocaleString('en-IN')]].map(([l, v]) => <div key={l} className="kpi"><small>{l}</small><b>{v}</b></div>)}
+      </div>
+      {msg && <p className="notice">{msg}</p>}
+      <section className="card">
+        <h2>Waiting to be added</h2>
+        <div className="scroll"><table className="tbl stack">
+          <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Asked</th><th>Batch</th><th></th></tr></thead>
+          <tbody>{pending.map(r => (
+            <tr key={r.id}><td>{r.name}</td><td>{r.email}</td><td>{r.phone || '-'}</td><td>{when(r.at)}</td>
+              <td><select aria-label={`Batch for ${r.name}`} value={pick[r.id] || r.batch || fallback} onChange={e => setPick(p => ({ ...p, [r.id]: e.target.value }))}>{store.batches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select></td>
+              <td><span className="row-btns"><button className="btn primary sm" disabled={busy === r.id || !store.batches.length} onClick={() => add(r)}>{busy === r.id ? 'Adding…' : 'Add and invite'}</button>
+                <button className="btn ghost sm" disabled={busy === r.id} onClick={() => act.declineSignup(r)}>Decline</button></span></td></tr>
+          ))}</tbody>
+        </table></div>
+        {!pending.length && <p className="muted">No sign-ups waiting.</p>}
+      </section>
+      {!!done.length && <section className="card">
+        <h2>Handled</h2>
+        <div className="scroll"><table className="tbl stack">
+          <thead><tr><th>Name</th><th>Email</th><th>Batch</th><th>Status</th></tr></thead>
+          <tbody>{done.slice(0, 50).map(r => <tr key={r.id}><td>{r.name}</td><td>{r.email}</td><td>{batchOf(store, r.batch)?.name || '-'}</td><td><Pill tone={r.status === 'added' ? 'good' : 'muted'}>{r.status === 'added' ? 'Added' : 'Declined'}</Pill></td></tr>)}</tbody>
+        </table></div>
+      </section>}
     </>
   )
 }

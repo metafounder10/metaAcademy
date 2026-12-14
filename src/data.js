@@ -123,6 +123,12 @@ export const milestoneOf = done => {
   return last ? last.milestone : 'Not started on the project yet'
 }
 export const currentUnit = done => UNITS[Math.min(done, UNITS.length - 1)]
+// Same two facts from a set of finished topic ids, for learners who skip around.
+export const nextIn = doneSet => UNITS.find(u => !doneSet.has(u.id)) || null
+export const milestoneIn = doneSet => {
+  const last = [...UNITS].reverse().find(u => u.milestone && doneSet.has(u.id))
+  return last ? last.milestone : 'Not started on the project yet'
+}
 export const pct = done => Math.round((done / UNITS.length) * 100)
 
 // Where a learner stands against their batch's schedule.

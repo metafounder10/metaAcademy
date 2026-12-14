@@ -34,7 +34,7 @@ export function StudentSignIn({ onSignIn, onJoin }) {
   )
 }
 
-export function Student({ store, setStore, onSignOut }) {
+export function Student({ store, act, onSignOut }) {
   const me = store.students.find(s => s.id === 'me')
   const batch = store.batches.find(b => b.id === me.batch)
   const [tab, setTab] = useState('course')
@@ -42,11 +42,7 @@ export function Student({ store, setStore, onSignOut }) {
   const doneSet = useMemo(() => new Set(store.myDone), [store.myDone])
   const dates = useMemo(() => schedule(batch.start, batch.duration), [batch])
 
-  const toggle = id => setStore(s => {
-    const myDone = s.myDone.includes(id) ? s.myDone.filter(x => x !== id) : [...s.myDone, id]
-    const students = s.students.map(x => (x.id === 'me' ? { ...x, done: myDone.length, lastActive: isoOf(today()) } : x))
-    return { ...s, myDone, students }
-  })
+  const toggle = id => act.toggleUnit(id, doneSet.has(id))
 
   const go = t => { setTab(t); setOpen(null); window.scrollTo(0, 0) }
   const ctx = { me, batch, doneSet, dates, toggle, openUnit: id => { setOpen(id); window.scrollTo(0, 0) } }
@@ -159,7 +155,7 @@ export function Topic({ id, ctx, onBack }) {
           <p className="lede">{u.summary}</p>
           {u.kinds.includes('quiz') ? (
             <div className="player quiz"><Icon n="quiz" s={40} /><b>Assessment opens on your scheduled day</b><small>Question bank will be attached here</small></div>
-          ) : (
+          ) : u.video ? <Video url={u.video} title={u.title} /> : (
             <div className="player" style={{ '--c': ph.color }}>
               <span className="play"><Icon n="play" s={30} /></span>
               <b>Video lesson</b><small>A free course video will be linked here</small>
@@ -169,7 +165,9 @@ export function Topic({ id, ctx, onBack }) {
           <ol className="steps">{steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
           <h3>Material</h3>
           <ul className="res">
-            {u.kinds.map(k => (
+            {u.resources?.length ? u.resources.map((r, i) => (
+              <li key={i}><span className="ri"><Icon n={r.kind ? kindIcon(r.kind) : 'read'} /></span><span><b><a href={r.url} target="_blank" rel="noopener noreferrer">{r.label || r.url}</a></b><small>{r.note || 'Opens in a new tab'}</small></span>{r.mins ? <Pill>{r.mins} min</Pill> : null}</li>
+            )) : u.kinds.map(k => (
               <li key={k}><span className="ri"><Icon n={kindIcon(k)} /></span><span><b>{KIND[k]}: {u.title}</b><small>Link to be added</small></span><Pill>{Math.round(u.mins / u.kinds.length)} min</Pill></li>
             ))}
           </ul>
@@ -206,7 +204,7 @@ export function Progress({ ctx, store }) {
   const { me, batch, doneSet, dates } = ctx
   const p = pct(doneSet.size), pace = paceOf(me, batch)
   const peers = store.students.filter(s => s.batch === batch.id && s.status === 'Active')
-  const avg = Math.round(peers.reduce((a, s) => a + pct(s.done), 0) / peers.length)
+  const avg = store.batchAvg != null ? store.batchAvg : peers.length ? Math.round(peers.reduce((a, s) => a + pct(s.done), 0) / peers.length) : p
   const mins = UNITS.filter(u => doneSet.has(u.id)).reduce((a, u) => a + u.mins, 0)
   const left = Math.max(0, Math.round((dates[dates.length - 1] - today()) / 864e5))
   return (
@@ -262,4 +260,11 @@ export function Certificate({ ctx }) {
       </div>
     </main>
   )
+}
+
+// A YouTube link plays in the page; any other link opens in a new tab.
+function Video({ url, title }) {
+  const m = /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([\w-]{11})/.exec(url)
+  if (m) return <div className="vframe"><iframe src={`https://www.youtube-nocookie.com/embed/${m[1]}`} title={title} allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowFullScreen loading="lazy" /></div>
+  return <a className="player" href={url} target="_blank" rel="noopener noreferrer"><span className="play"><Icon n="play" s={30} /></span><b>Open the lesson</b><small>Opens in a new tab</small></a>
 }

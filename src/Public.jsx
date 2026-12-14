@@ -4,22 +4,19 @@ import { Icon, Logo, Bar, Pill } from './ui.jsx'
 
 const rupees = n => '₹' + n.toLocaleString('en-IN')
 
-export function PublicSite({ store, setStore, onGoSignIn }) {
+export function PublicSite({ store, act, onGoSignIn }) {
   const [step, setStep] = useState('home')
   const [form, setForm] = useState({ name: '', email: '', phone: '', batch: '' })
   const [paid, setPaid] = useState(null)
-  const openB = store.batches.filter(b => b.open && store.students.filter(s => s.batch === b.id).length < b.seats)
+  const takenOf = b => b.taken ?? store.students.filter(s => s.batch === b.id).length
+  const openB = store.batches.filter(b => b.open && takenOf(b) < b.seats)
   const go = s => { setStep(s); window.scrollTo(0, 0) }
 
-  const pay = () => {
+  const pay = async () => {
     const b = openB.find(x => x.id === form.batch) || openB[0]
-    const email = form.email.trim().toLowerCase()
-    setStore(s => ({
-      ...s,
-      students: [...s.students, { id: 'w' + Date.now(), batch: b.id, name: form.name.trim(), email, done: 0, status: 'Invited', access: true, lastActive: null, quiz: null }],
-      signups: [{ name: form.name.trim(), email, batch: b.id, amount: PRICE, mins: 0 }, ...s.signups],
-    }))
-    setPaid(b); go('done')
+    const ok = await Promise.resolve(act.submitSignup(form, b)).catch(() => false)
+    if (ok) { setPaid(b); go('done') }
+    return ok
   }
 
   return (
@@ -30,10 +27,10 @@ export function PublicSite({ store, setStore, onGoSignIn }) {
           {step === 'home' && <button className="btn primary sm" onClick={() => go('form')}>Join a batch</button>}</nav>
       </header>
       {step === 'home' && <Home onJoin={() => go('form')} openB={openB} store={store} />}
-      {step === 'form' && <SignupForm form={form} setForm={setForm} openB={openB} store={store} onNext={() => go('pay')} />}
-      {step === 'pay' && <Pay form={form} batch={openB.find(x => x.id === form.batch) || openB[0]} onBack={() => go('form')} onPay={pay} />}
-      {step === 'done' && paid && <Done form={form} batch={paid} onGoSignIn={onGoSignIn} />}
-      <footer className="pfoot"><Logo /><small>A metadatum programme. Sample page for a demo; prices and dates are placeholders.</small></footer>
+      {step === 'form' && <SignupForm form={form} setForm={setForm} openB={openB} takenOf={takenOf} onNext={() => go('pay')} />}
+      {step === 'pay' && <Pay form={form} batch={openB.find(x => x.id === form.batch) || openB[0]} live={act.live} onBack={() => go('form')} onPay={pay} />}
+      {step === 'done' && paid && <Done form={form} batch={paid} live={act.live} onGoSignIn={onGoSignIn} />}
+      <footer className="pfoot"><Logo /><small>{act.live ? 'A metadatum programme.' : 'A metadatum programme. Sample page for a demo; prices and dates are placeholders.'}</small></footer>
     </div>
   )
 }
@@ -98,7 +95,7 @@ function Home({ onJoin, openB }) {
   )
 }
 
-function SignupForm({ form, setForm, openB, store, onNext }) {
+function SignupForm({ form, setForm, openB, takenOf, onNext }) {
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
   const chosen = form.batch || openB[0]?.id
   return (
@@ -115,7 +112,7 @@ function SignupForm({ form, setForm, openB, store, onNext }) {
           <label>Your batch</label>
           <div className="durs">
             {openB.map(b => {
-              const n = store.students.filter(s => s.batch === b.id).length, end = schedule(b.start, b.duration).at(-1)
+              const n = takenOf(b), end = schedule(b.start, b.duration).at(-1)
               return (
                 <button type="button" key={b.id} className={chosen === b.id ? 'on' : ''} aria-pressed={chosen === b.id} onClick={() => set('batch', b.id)}>
                   <b>{b.name}</b><small>{durationOf(b.duration).label} · {fmtDate(parseISO(b.start), { day: 'numeric', month: 'short' })} to {fmtDate(end, { day: 'numeric', month: 'short', year: 'numeric' })}</small><em>{b.seats - n} seats left</em>
@@ -131,7 +128,7 @@ function SignupForm({ form, setForm, openB, store, onNext }) {
   )
 }
 
-function Pay({ form, batch, onBack, onPay }) {
+function Pay({ form, batch, live, onBack, onPay }) {
   const [m, setM] = useState('upi')
   const [busy, setBusy] = useState(false)
   return (
@@ -140,7 +137,7 @@ function Pay({ form, batch, onBack, onPay }) {
       <button className="back" onClick={onBack}><Icon n="back" />Back</button>
       <h1>Payment</h1>
       <div className="pay-grid">
-        <form className="form card" onSubmit={e => { e.preventDefault(); setBusy(true); setTimeout(onPay, 1100) }}>
+        <form className="form card" onSubmit={e => { e.preventDefault(); setBusy(true); setTimeout(async () => { if (!(await onPay())) setBusy(false) }, live ? 300 : 1100) }}>
           <div className="seg wide" role="tablist" aria-label="Payment method">
             {[['upi', 'UPI'], ['card', 'Card'], ['nb', 'Net banking']].map(([id, l]) => <button type="button" role="tab" aria-selected={m === id} key={id} className={m === id ? 'on' : ''} onClick={() => setM(id)}>{l}</button>)}
           </div>
@@ -148,7 +145,7 @@ function Pay({ form, batch, onBack, onPay }) {
           {m === 'card' && <p className="muted small">Card details are entered on the payment provider's secure page once a gateway is connected.</p>}
           {m === 'nb' && <><label htmlFor="bank">Bank</label><select id="bank"><option>Choose your bank</option><option>State Bank of India</option><option>HDFC Bank</option><option>ICICI Bank</option><option>Indian Bank</option></select></>}
           <button className="btn primary block lg" type="submit" disabled={busy}>{busy ? 'Processing…' : `Pay ${rupees(PRICE)}`}</button>
-          <p className="small muted"><Icon n="shield" s={14} /> Demo only. No money is taken.</p>
+          <p className="small muted"><Icon n="shield" s={14} /> {live ? 'Test payment: online payment is not switched on yet, so nothing is charged. The team will confirm your place.' : 'Demo only. No money is taken.'}</p>
         </form>
         <div className="card summary">
           <small className="muted">Order summary</small>
@@ -163,17 +160,23 @@ function Pay({ form, batch, onBack, onPay }) {
   )
 }
 
-function Done({ form, batch, onGoSignIn }) {
+function Done({ form, batch, live, onGoSignIn }) {
   const s = parseISO(batch.start)
   return (
     <main className="wrap narrow done-p">
       <Steps at={3} />
       <span className="big-check"><Icon n="check" s={40} w={3} /></span>
+      {live ? <>
+        <h1>Thanks, {form.name.split(' ')[0] || 'welcome'}</h1>
+        <p className="lede">We have your request for <b>{batch.name}</b>. Once the team adds you, an invite arrives at <b>{form.email}</b> to set your password and start.</p>
+        <p className="small muted">Nothing was charged.</p>
+      </> : <>
       <h1>You're in, {form.name.split(' ')[0] || 'welcome'}</h1>
       <p className="lede">We added <b>{form.email}</b> to <b>{batch.name}</b>. {s > today() ? `Your course opens on ${fmtDate(s, { weekday: 'long', day: 'numeric', month: 'long' })}.` : 'Your batch has started, so you can begin today.'}</p>
       <div className="card summary"><div className="sum-row"><span>Payment</span><Pill tone="good">Paid {rupees(PRICE)}</Pill></div><div className="sum-row"><span>Programme length</span><span>{durationOf(batch.duration).label}</span></div></div>
       <button className="btn primary lg" onClick={onGoSignIn}>Go to sign in<Icon n="arrow" /></button>
       <p className="small muted">In the real app a welcome email with sign-in details is sent. The admin view now lists this sign-up.</p>
+      </>}
     </main>
   )
 }

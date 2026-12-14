@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { seed } from './data.js'
 import { Student, StudentSignIn } from './Student.jsx'
 import { Admin, AdminSignIn } from './Admin.jsx'
 import { PublicSite } from './Public.jsx'
+import { makeMockActions } from './mockApi.js'
 
 const KEY = 'metaacademy-demo-v1'
 const load = () => { try { const s = JSON.parse(localStorage.getItem(KEY)); return s && s.batches ? s : null } catch { return null } }
@@ -17,6 +18,7 @@ export default function App() {
   const [store, setStore] = useState(() => load() || seed())
   const [role, setRole] = useState(() => (['student', 'admin', 'public'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'student'))
   const [authed, setAuthed] = useState({ student: false, admin: false })
+  const act = useMemo(() => makeMockActions(setStore), [])
 
   useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(store)) } catch { /* storage off: demo still works */ } }, [store])
   useEffect(() => { try { history.replaceState(null, '', '#' + role) } catch { /* ignore */ } window.scrollTo(0, 0) }, [role])
@@ -38,12 +40,12 @@ export default function App() {
         <button className="linkbtn" onClick={reset}>Reset demo</button>
       </div>
       {role === 'student' && (authed.student
-        ? <Student store={store} setStore={setStore} onSignOut={() => signOut('student')} />
+        ? <Student store={store} act={act} onSignOut={() => signOut('student')} />
         : <StudentSignIn onSignIn={() => signIn('student')} onJoin={() => setRole('public')} />)}
       {role === 'admin' && (authed.admin
-        ? <Admin store={store} setStore={setStore} onSignOut={() => signOut('admin')} />
+        ? <Admin store={store} act={act} onSignOut={() => signOut('admin')} />
         : <AdminSignIn onSignIn={() => signIn('admin')} />)}
-      {role === 'public' && <PublicSite store={store} setStore={setStore} onGoSignIn={() => setRole('student')} />}
+      {role === 'public' && <PublicSite store={store} act={act} onGoSignIn={() => setRole('student')} />}
     </>
   )
 }
