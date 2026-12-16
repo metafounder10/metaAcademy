@@ -11,6 +11,18 @@ Also in live mode: admins start and end batches, topics open day by day across t
 
 Not real yet: online payments (the public sign-up saves a request that an admin approves), real course links and quizzes. The milestone checks are placeholders to be edited (see "Repo milestone checks" below).
 
+## Status (Dec 16, 2026)
+
+Version 1.0.0. The code is ready to host; it isn't hosted yet. Going live needs the Supabase and Vercel setup below (steps 1 to 8), done by the owner, with keys entered only in those dashboards.
+
+Before inviting real learners:
+
+- Replace the placeholder course links, and the files each topic's repo milestone looks for (`topics.milestone_check`), with the final content.
+- Connect a real mail sender (step 4); Supabase's built-in email won't reach interns.
+- Online payments aren't built: public sign-ups wait for an admin to approve them, and the course fee shown is a placeholder.
+
+`npm run check` runs the tests and a production build; GitHub Actions runs the same on every push (`.github/workflows/ci.yml`).
+
 ## Addresses in live mode
 
 | Address  | Who        | What |
@@ -179,7 +191,8 @@ The invite button needs the server function, which `npm run dev` doesn't run. Us
 - `supabase/migrations/`: tables, security rules and the curriculum seed
 - `api/invite.js`: server function that adds learners and sends invites
 - `api/scan-repos.js`, `lib/repoScan.js`: the nightly GitHub milestone check (also run by **Check repos now**)
-- `vercel.json`: page routes and the nightly schedule
+- `vercel.json`: page routes, security headers and the nightly schedule
+- `.github/workflows/ci.yml`: tests and build on every push
 - `src/LiveApp.jsx`: live mode (sign-in, set password, loading data per screen)
 - `src/live.js`: Supabase client, data loading and the live actions
 - `src/App.jsx`, `src/mockApi.js`: demo mode with sample data

@@ -1,14 +1,15 @@
 {
   "name": "metaacademy",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "build:preview": "vite build --mode single",
     "preview": "vite preview",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "check": "npm test && npm run build"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
@@ -19,5 +20,8 @@
     "@vitejs/plugin-react": "^4.3.4",
     "vite": "^5.4.11",
     "vite-plugin-singlefile": "^2.0.3"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }
