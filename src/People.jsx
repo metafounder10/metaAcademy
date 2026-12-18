@@ -1,12 +1,12 @@
-// Super admin screens: people and roles, sign-ins, password resets, intern import and the audit log.
-// The server (api/people.js, api/invite.js) and the database check every one of these again.
+// Super admin screens: people and roles, sign-ins, intern import and the audit log.
+// The server (functions/api/people.js, functions/api/invite.js) and the database check every one of these again.
 import React, { useMemo, useState } from 'react'
 import { Icon, Avatar, Pill, Modal, ago } from './ui.jsx'
 import { parseInterns } from './interns.js'
 
 export const ROLE_LABEL = { super_admin: 'Super admin', admin: 'Admin', mentor: 'Mentor', learner: 'Learner' }
 export const ROLE_NOTE = {
-  super_admin: 'Everything an admin does, plus people and roles, sign-ins, password resets, intern import and the audit log.',
+  super_admin: 'Everything an admin does, plus people and roles, sign-ins, intern import and the audit log.',
   admin: 'Runs batches and learners: adds learners by email, starts and ends batches, handles sign-ups.',
   mentor: 'Sees every batch, learner, progress and repo, but cannot change anything.',
   learner: 'Takes the course in their batch.',
@@ -25,7 +25,7 @@ export function People({ ctx }) {
   const { store, act, meId } = ctx
   const people = store.people || []
   const [q, setQ] = useState(''), [rf, setRf] = useState('staff'), [sf, setSf] = useState('all')
-  const [confirm, setConfirm] = useState(null) // { kind: 'role' | 'off' | 'on' | 'reset', p, role? }
+  const [confirm, setConfirm] = useState(null) // { kind: 'role' | 'off' | 'on', p, role? }
   const [adding, setAdding] = useState(false)
   const [importing, setImporting] = useState(false)
   const [msg, setMsg] = useState(null)
@@ -45,12 +45,11 @@ export function People({ ctx }) {
     if (kind === 'role') setMsg({ text: `${p.name} is now ${ROLE_LABEL[r.role].toLowerCase()}.` })
     if (kind === 'off') setMsg(r.warning ? { bad: true, text: r.warning } : { text: `${p.name}'s sign-in is off. Their progress is kept.` })
     if (kind === 'on') setMsg({ text: `${p.name}'s sign-in is back on.` })
-    if (kind === 'reset') setMsg({ text: act.live ? `A reset link is on its way to ${p.email}. It lets them set a new password once.` : `Demo: no email goes out. In the live app ${p.email} would get a one-time reset link.` })
   }
 
   return (
     <>
-      <header className="ahead"><div><h1>People</h1><p className="muted">Staff roles, sign-ins and password resets. Only super admins see this page.</p></div>
+      <header className="ahead"><div><h1>People</h1><p className="muted">Staff roles and sign-ins. Everyone signs in with an emailed code, so there are no passwords to reset. Only super admins see this page.</p></div>
         <div className="row-btns">
           <button className="btn ghost" onClick={() => setImporting(true)}><Icon n="upload" />Import interns</button>
           <button className="btn primary" onClick={() => setAdding(true)}><Icon n="plus" />Add staff</button>
@@ -76,7 +75,7 @@ export function People({ ctx }) {
         </div>
         <div className="scroll">
           <table className="tbl stack">
-            <thead><tr><th>Person</th><th>Role</th><th>Batch</th><th>Last active</th><th>Sign-in</th><th>Password</th></tr></thead>
+            <thead><tr><th>Person</th><th>Role</th><th>Batch</th><th>Last active</th><th>Sign-in</th></tr></thead>
             <tbody>
               {list.slice(0, n).map(p => {
                 const me = p.id === meId
@@ -89,7 +88,6 @@ export function People({ ctx }) {
                     <td>{ago(p.lastActive)}</td>
                     <td>{me ? <small className="muted">Yours stays on</small>
                       : <label className="switch"><input type="checkbox" checked={!p.signInOff} onChange={e => setConfirm({ kind: e.target.checked ? 'on' : 'off', p })} aria-label={`Sign-in for ${p.name}`} /><span /></label>}</td>
-                    <td><button className="btn ghost sm" disabled={p.signInOff} title={p.signInOff ? 'Switch their sign-in on first' : undefined} onClick={() => setConfirm({ kind: 'reset', p })}><Icon n="key" s={15} />Send reset link</button></td>
                   </tr>
                 )
               })}
@@ -103,7 +101,7 @@ export function People({ ctx }) {
         onDo={async () => {
           const { kind, p, role } = confirm
           try {
-            const r = kind === 'role' ? await act.setRole(p.id, role) : kind === 'reset' ? await act.sendReset(p.id) : await act.setSignIn(p.id, kind === 'on')
+            const r = kind === 'role' ? await act.setRole(p.id, role) : await act.setSignIn(p.id, kind === 'on')
             await done(p, kind, r && (kind === 'role' ? { role } : r))
           } catch (e) { setConfirm(null); setMsg({ bad: true, text: e.message }) }
         }} />}
@@ -117,7 +115,7 @@ function PersonConfirm({ kind, p, role, me, supers, live, onClose, onDo }) {
   const [busy, setBusy] = useState(false)
   const lastSuper = p.role === 'super_admin' && !p.signInOff && supers <= 1
   const title = kind === 'role' ? `Make ${p.name} ${ROLE_LABEL[role].toLowerCase()}?`
-    : kind === 'off' ? `Switch off ${p.name}'s sign-in?` : kind === 'on' ? `Switch ${p.name}'s sign-in back on?` : `Send ${p.name} a password reset link?`
+    : kind === 'off' ? `Switch off ${p.name}'s sign-in?` : `Switch ${p.name}'s sign-in back on?`
   const blocked = (kind === 'role' && role !== 'super_admin' && lastSuper) || (kind === 'off' && lastSuper)
   return (
     <Modal title={title} onClose={onClose}>
@@ -129,14 +127,10 @@ function PersonConfirm({ kind, p, role, me, supers, live, onClose, onDo }) {
           {role === 'learner' && p.role !== 'learner' && <p className="small muted">They keep their account but lose the admin screens. Add them to a batch if they should take the course.</p>}
         </>}
         {kind === 'off' && <p>{p.name} can't sign in or see any course data until you switch it back on. Their progress, repo and batch place are kept, and nothing is emailed to them.</p>}
-        {kind === 'on' && <p>{p.name} can sign in again with their old password, and picks up where they left off.</p>}
-        {kind === 'reset' && <>
-          <p>Supabase emails {p.email} a one-time link to set a new password. Nobody else sees the link or the password, and their current password keeps working until they change it.</p>
-          {!live && <p className="small muted">Demo: no email goes out.</p>}
-        </>}
+        {kind === 'on' && <p>{p.name} can sign in again with an emailed code, and picks up where they left off.</p>}
         {blocked && <p className="notice bad">{p.name} is the only super admin whose sign-in is on. Make someone else super admin first.</p>}
         <div className="mfoot"><button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-          <button className="btn primary" type="submit" disabled={busy || blocked}>{busy ? 'Saving…' : kind === 'role' ? 'Change role' : kind === 'off' ? 'Switch off' : kind === 'on' ? 'Switch on' : 'Send reset link'}</button></div>
+          <button className="btn primary" type="submit" disabled={busy || blocked}>{busy ? 'Saving…' : kind === 'role' ? 'Change role' : kind === 'off' ? 'Switch off' : 'Switch on'}</button></div>
       </form>
     </Modal>
   )
@@ -169,7 +163,7 @@ function AddStaff({ ctx, onClose, onDone }) {
             </button>
           ))}
         </div>
-        <p className="small muted">{existing ? `${existing.name} already has an account (${ROLE_LABEL[existing.role].toLowerCase()}). This changes their role; no email is sent.` : act.live ? 'They get an invite email to set their password, then sign in at /admin.' : 'Demo: no email goes out.'}</p>
+        <p className="small muted">{existing ? `${existing.name} already has an account (${ROLE_LABEL[existing.role].toLowerCase()}). This changes their role; no email is sent.` : act.live ? 'They get an invite email; one click signs them in. After that they sign in at /admin with an emailed code.' : 'Demo: no email goes out.'}</p>
         <div className="mfoot"><button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
           <button className="btn primary" type="submit" disabled={busy || !ok}>{busy ? 'Saving…' : existing ? 'Change role' : 'Send invite'}</button></div>
       </form>
@@ -231,7 +225,7 @@ function ImportInterns({ ctx, onClose }) {
             {!!already.length && <li>{already.length} already in this batch{act.live ? '; anyone who has not signed in yet gets a fresh sign-in email' : ''}</li>}
             <li>{fresh} new · {Math.max(0, free)} seats free{fresh > free ? `. Only the first ${Math.max(0, free)} new interns fit.` : ''}</li>
           </ul>
-          {act.live && <p className="small muted">Each new intern gets an invite email to set their password. Names go on their profile.</p>}
+          {act.live && <p className="small muted">Each new intern gets an invite email; one click signs them in, and after that they sign in with an emailed code. Names go on their profile.</p>}
           <div className="mfoot"><button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
             <button className="btn primary" type="submit" disabled={busy || !rows.length || !b}>{busy ? 'Importing…' : `Import ${rows.length} intern${rows.length === 1 ? '' : 's'}`}</button></div>
         </form>
@@ -258,14 +252,14 @@ export function auditText(a) {
     case 'access_on': return `Course access switched on in ${d.batch || 'their batch'}`
     case 'password_reset_sent': return 'Password reset link sent'
     case 'staff_invited': return `Invited as ${roleWord(d.role)}${d.new_account ? '' : ' (had an account)'}`
-    case 'learners_imported': return `Imported ${d.added ?? 0} intern${d.added === 1 ? '' : 's'} into ${d.batch || 'a batch'}${d.skipped ? `, ${d.skipped} left out` : ''}`
+    case 'learners_imported': return `Imported ${d.added ?? 0} intern${d.added === 1 ? '' : 's'} into ${d.batch || 'a batch'}${d.skipped ? `, ${d.skipped} left out` : ''}${d.parts ? ` (part ${d.part} of ${d.parts})` : ''}`
     default: return a.action
   }
 }
 const KINDS = [
   ['all', 'Everything'],
   ['roles', 'Roles and staff', ['role_changed', 'staff_invited', 'account_deleted']],
-  ['signin', 'Sign-ins and passwords', ['sign_in_off', 'sign_in_on', 'password_reset_sent']],
+  ['signin', 'Sign-ins', ['sign_in_off', 'sign_in_on', 'password_reset_sent']],
   ['learners', 'Learners and batches', ['learner_added', 'learner_removed', 'learner_moved', 'access_off', 'access_on', 'learners_imported']],
 ]
 

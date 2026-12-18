@@ -3,30 +3,24 @@ import { PHASES, UNITS, DURATIONS, SEATS, PRICE, schedule, durationOf, fmtDate, 
 import { Icon, Logo, Ring, Bar, Avatar, Pill, Modal, ago } from './ui.jsx'
 import { doneIdsOf } from './mockApi.js'
 import { People, AuditLog, ROLE_LABEL } from './People.jsx'
+import { CodeForm, AdminAuth } from './SignIn.jsx'
 
 const DEMO_STAFF = [['super_admin', 'Super admin', 'Everything, plus people, roles and the audit log'], ['admin', 'Admin', 'Runs batches and learners'], ['mentor', 'Mentor', 'Sees everything, changes nothing']]
 
+// Demo sign-in: email, then any 6-digit code (no email goes out). Pick which staff role to try.
 export function AdminSignIn({ onSignIn }) {
   const [role, setRole] = useState('super_admin')
-  return (
-    <div className="auth admin-auth">
-      <form className="admin-box" onSubmit={e => { e.preventDefault(); onSignIn(role) }}>
-        <Logo sub="Admin" />
-        <h1>Admin sign-in</h1>
-        <p className="muted">For metadatum staff who run batches.</p>
-        <label htmlFor="a-email">Work email</label>
-        <input id="a-email" type="email" defaultValue="admin@metadatum.example" required />
-        <label htmlFor="a-pw">Password</label>
-        <input id="a-pw" type="password" defaultValue="demo-password" required />
-        <label>Demo: sign in as</label>
-        <div className="seg wide" role="radiogroup" aria-label="Demo role">
-          {DEMO_STAFF.map(([id, l, note]) => <button type="button" key={id} role="radio" aria-checked={role === id} title={note} className={role === id ? 'on' : ''} onClick={() => setRole(id)}>{l}</button>)}
-        </div>
-        <p className="muted small">{DEMO_STAFF.find(x => x[0] === role)[2]}.</p>
-        <button className="btn primary block" type="submit"><Icon n="shield" />Sign in to admin</button>
-        <p className="muted small">Demo: any email and password work.</p>
-      </form>
+  const picker = <>
+    <label>Demo: sign in as</label>
+    <div className="seg wide" role="radiogroup" aria-label="Demo role">
+      {DEMO_STAFF.map(([id, l, note]) => <button type="button" key={id} role="radio" aria-checked={role === id} title={note} className={role === id ? 'on' : ''} onClick={() => setRole(id)}>{l}</button>)}
     </div>
+    <p className="muted small">{DEMO_STAFF.find(x => x[0] === role)[2]}.</p>
+  </>
+  return (
+    <AdminAuth>
+      <CodeForm admin demo initialEmail="admin@metadatum.example" extra={picker} sendCode={async () => ({})} verifyCode={async () => ({})} onSignedIn={() => onSignIn(role)} />
+    </AdminAuth>
   )
 }
 
@@ -428,7 +422,7 @@ function Invite({ b, free, live, onClose, onAdd }) {
           <label htmlFor="inv">Email addresses</label>
           <textarea id="inv" rows="6" value={txt} onChange={e => setTxt(e.target.value)} placeholder={'one per line, or separated by commas\nasha.k@example.com\nravi.m@example.com'} />
           <p className="small muted">{emails.length} valid {emails.length === 1 ? 'address' : 'addresses'} · {free} seats free{emails.length > free ? `. Only the first ${free} will be added.` : ''}</p>
-          {live && <p className="small muted">Each person gets an invite email to set their password. Adding someone again before they sign in sends a fresh sign-in email.</p>}
+          {live && <p className="small muted">Each person gets an invite email; one click signs them in, and after that they sign in with an emailed code. Adding someone again before they sign in sends a fresh sign-in email.</p>}
           <div className="mfoot"><button type="button" className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" type="submit" disabled={busy || !emails.length || (!live && free <= 0)}>{busy ? 'Adding…' : live ? 'Add and send invites' : 'Give access'}</button></div>
         </form>
       )}

@@ -203,7 +203,7 @@ function seedAudit(t, batches, students) {
   const inB5 = students.filter(s => s.batch === 'b5')
   const rows = [
     [0, 11, 'st-rahul', 'access_off', l('b2'), { batch_id: 'b2', batch: b2.name }],
-    [0, 10, 'st-asha', 'password_reset_sent', l('b3'), {}],
+    [0, 10, 'st-asha', 'access_on', l('b3'), { batch_id: 'b3', batch: b3.name }],
     [1, 17, 'st-rahul', 'learner_moved', l('b3'), { from_batch_id: 'b2', from: b2.name, batch_id: 'b3', to: b3.name }],
     [1, 12, 'st-asha', 'sign_in_off', { userId: 'st-karan', email: by('st-karan').email }, {}],
     [2, 15, 'st-asha', 'learners_imported', null, { batch_id: 'b5', batch: b5.name, added: inB5.length, skipped: 1 }],

@@ -35,7 +35,7 @@ const change = (setStore, fn) => new Promise((resolve, reject) => {
 export function makeMockActions(setStore, actor = () => null) {
   const ok = v => Promise.resolve(v)
   const bname = (s, id) => s.batches.find(b => b.id === id)?.name
-  // Adds learners (with optional names) to a batch the way api/invite.js does: skips people in another batch and stops when it is full.
+  // Adds learners (with optional names) to a batch the way functions/api/invite.js does: skips people in another batch and stops when it is full.
   const addRows = (bid, rows, source) => change(setStore, s => {
     const b = s.batches.find(x => x.id === bid)
     let taken = s.students.filter(x => x.batch === bid).length
@@ -148,12 +148,6 @@ export function makeMockActions(setStore, actor = () => null) {
       if (p.signInOff === !on) return [s, { userId, on }]
       const next = logged(s, actor(), on ? 'sign_in_on' : 'sign_in_off', p)
       return [{ ...next, people: s.people.map(x => (x.id === userId ? { ...x, signInOff: !on } : x)), students: s.students.map(x => (x.userId === userId ? { ...x, signInOff: !on } : x)) }, { userId, on }]
-    }),
-    sendReset: userId => change(setStore, s => {
-      const p = (s.people || []).find(x => x.id === userId)
-      if (!p) throw new Error('That account no longer exists.')
-      if (p.signInOff) throw new Error('Their sign-in is switched off. Switch it on first, then send the reset link.')
-      return [logged(s, actor(), 'password_reset_sent', p), { userId, email: p.email, sent: true }]
     }),
     inviteStaff: (email, role, name) => change(setStore, s => {
       const addr = email.trim().toLowerCase()

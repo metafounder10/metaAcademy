@@ -453,3 +453,7 @@ small.sub { display: block; color: var(--muted); font-size: 12px; margin-top: 3p
 .import-sum { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 4px }
 .side-role { display: block; margin-top: 2px }
 .readonly-note { display: flex; gap: 8px; align-items: center }
+
+/* Sign-in code: big, spaced digits */
+.code-input { font-size: 22px; letter-spacing: .3em; font-variant-numeric: tabular-nums; text-align: center }
+.linkbtn:disabled { opacity: .55; cursor: default; text-decoration: none }

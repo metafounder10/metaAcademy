@@ -1,36 +1,15 @@
 import React, { useMemo, useState } from 'react'
 import { PHASES, UNITS, schedule, durationOf, fmtDate, today, isoOf, pct, paceOf, paceNote, opened, dayOf, endOf, parseISO, milestonesOf, describeCheck } from './data.js'
 import { Icon, Logo, Ring, Bar, Avatar, Pill, KIND, kindIcon } from './ui.jsx'
+import { CodeForm, LearnerAuth } from './SignIn.jsx'
 
+// Demo sign-in: the same email-and-code steps as the live app. No email goes out; any 6 digits work.
 export function StudentSignIn({ onSignIn, onJoin }) {
-  const [email, setEmail] = useState('kavya.raman@example.com')
-  const [pw, setPw] = useState('demo-password')
   return (
-    <div className="auth learner">
-      <section className="auth-art" aria-hidden="true">
-        <Logo />
-        <div className="art-stack">
-          <div className="art-card a1"><span className="dot" style={{ background: '#16a3a0' }} /><b>Git and GitHub</b><small>Day 8 · Completed</small><Icon n="check" /></div>
-          <div className="art-card a2"><span className="dot" style={{ background: '#e8a21a' }} /><b>ETL pipelines</b><small>Day 13 · Up next</small><Bar value={35} color="#ff7a1a" /></div>
-          <div className="art-card a3"><Icon n="award" s={28} /><b>Certificate</b><small>Unlocks at 100%</small></div>
-        </div>
-        <h2>Learn by building a real app, one day at a time.</h2>
-      </section>
-      <section className="auth-form">
-        <form onSubmit={e => { e.preventDefault(); onSignIn() }}>
-          <h1>Sign in to your course</h1>
-          <p className="muted">Use the email your batch invite was sent to.</p>
-          <label htmlFor="s-email">Email</label>
-          <input id="s-email" type="email" value={email} onChange={e => setEmail(e.target.value)} required />
-          <label htmlFor="s-pw">Password</label>
-          <input id="s-pw" type="password" value={pw} onChange={e => setPw(e.target.value)} required />
-          <button className="btn primary block" type="submit">Sign in</button>
-          <button className="btn ghost block" type="button" onClick={onSignIn}>Continue with Google</button>
-          <p className="muted small">Demo: any details work. Sample learner Kavya Raman.</p>
-          <p className="small">New here? <button type="button" className="linkbtn" onClick={onJoin}>Join a batch</button></p>
-        </form>
-      </section>
-    </div>
+    <LearnerAuth>
+      <CodeForm demo initialEmail="kavya.raman@example.com" sendCode={async () => ({})} verifyCode={async () => ({})} onSignedIn={onSignIn} onJoin={onJoin} />
+      <p className="muted small">Demo: sample learner Kavya Raman.</p>
+    </LearnerAuth>
   )
 }
 

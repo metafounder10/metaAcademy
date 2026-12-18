@@ -168,7 +168,7 @@ function Done({ form, batch, live, onGoSignIn }) {
       <span className="big-check"><Icon n="check" s={40} w={3} /></span>
       {live ? <>
         <h1>Thanks, {form.name.split(' ')[0] || 'welcome'}</h1>
-        <p className="lede">We have your request for <b>{batch.name}</b>. Once the team adds you, an invite arrives at <b>{form.email}</b> to set your password and start.</p>
+        <p className="lede">We have your request for <b>{batch.name}</b>. Once the team adds you, an invite arrives at <b>{form.email}</b>. One click signs you in, and after that you sign in with a code we email you.</p>
         <p className="small muted">Nothing was charged.</p>
       </> : <>
       <h1>You're in, {form.name.split(' ')[0] || 'welcome'}</h1>

@@ -49,17 +49,16 @@ test('demo keeps at least one super admin and logs role changes', async () => {
   assert.equal(d.store.people.find(p => p.id === d.me.id).role, 'admin')
 })
 
-test('demo sign-in off keeps progress and blocks reset links', async () => {
+test('demo sign-in off keeps progress, and switching it back on is logged', async () => {
   const d = demo()
   const learner = d.store.students.find(s => s.status === 'Active' && s.done > 3)
   await d.act.setSignIn(learner.userId, false)
   const after = d.store.students.find(s => s.id === learner.id)
   assert.equal(after.signInOff, true)
   assert.equal(after.done, learner.done)
-  await assert.rejects(d.act.sendReset(learner.userId), /switched off/)
   await d.act.setSignIn(learner.userId, true)
-  await d.act.sendReset(learner.userId)
-  assert.deepEqual(d.store.audit.slice(0, 3).map(a => a.action), ['password_reset_sent', 'sign_in_on', 'sign_in_off'])
+  assert.equal(d.act.sendReset, undefined)
+  assert.deepEqual(d.store.audit.slice(0, 2).map(a => a.action), ['sign_in_on', 'sign_in_off'])
 })
 
 test('demo import skips people in another batch and respects seats', async () => {

@@ -1,15 +1,16 @@
 // Live mode: Supabase sign-in and database. Used when VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are set.
 import { createClient } from '@supabase/supabase-js'
 import { PHASES, UNITS, isoOf } from './data.js'
+import { EMAILS_PER_REQUEST, groupsOf, scanInParts } from './batching.js'
 
 const URL_ = import.meta.env.VITE_SUPABASE_URL
 const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY
 export const LIVE = !!(URL_ && KEY)
 export const sb = LIVE ? createClient(URL_, KEY, { auth: { flowType: 'implicit', persistSession: true, detectSessionInUrl: true } }) : null
 
-// Invite and password-reset links land with "type=invite" or "type=recovery" in the address.
+// An invite link lands with "type=invite" in the address (sign-in links with "type=magiclink").
 // Read it before the Supabase client tidies the address away.
-export const ARRIVED_BY = typeof location !== 'undefined' ? (/[#&?]type=(invite|recovery|signup)/.exec(location.hash + location.search)?.[1] || null) : null
+export const ARRIVED_BY = typeof location !== 'undefined' ? (/[#&?]type=(invite|magiclink|signup)/.exec(location.hash + location.search)?.[1] || null) : null
 
 // An expired or used email link comes back with an error in the address instead.
 export const ARRIVAL_ERROR = typeof location !== 'undefined'
@@ -223,30 +224,33 @@ export function makeLiveActions({ reload, setStore, userId }) {
       const { data, error } = await sb.rpc('set_my_repo', { p_repo: repo?.trim() || null })
       fail(error, 'Saving your repo'); await reload(); return data
     },
-    // Runs the GitHub check now (server side, see api/scan-repos.js). Pass { enrolmentId } or { batchId } to check fewer.
-    scanNow: async (opts = {}) => { const out = await callApi('/api/scan-repos', opts, 'Repo check'); await reload(); return out },
+    // Runs the GitHub check now (server side, see functions/api/scan-repos.js). Pass { enrolmentId } or { batchId } to check fewer.
+    scanNow: async (opts = {}) => { const out = await scanInParts(b => callApi('/api/scan-repos', b, 'Repo check'), opts); await reload(); return out },
 
     setAccess: (sid, v) => run(sb.from('enrolments').update({ access: v }).eq('id', sid), 'Changing access'),
 
     moveLearner: (sid, bid) => run(sb.from('enrolments').update({ batch_id: bid }).eq('id', sid), 'Moving the learner'),
 
-    // Adds each email to the batch and sends a Supabase invite email (server side, see api/invite.js).
-    addLearners: async (bid, emails) => { const r = await callInvite({ batchId: bid, emails }); await reload(); return r },
+    // Adds each email to the batch and sends a Supabase invite email (server side, see functions/api/invite.js).
+    addLearners: async (bid, emails) => {
+      const out = []
+      for (const part of groupsOf(emails, EMAILS_PER_REQUEST)) out.push(...await callInvite({ batchId: bid, emails: part }))
+      await reload(); return out
+    },
 
-    // Interns from a list (CSV or pasted), with names. Sent in groups of 200, the most the server takes at once.
+    // Interns from a list (CSV or pasted), with names. Sent in small groups; each group is one audit entry ("part n of m").
     importLearners: async (bid, rows) => {
       const out = []
-      for (let i = 0; i < rows.length; i += 200) {
-        const part = rows.slice(i, i + 200)
-        out.push(...await callInvite({ batchId: bid, emails: part.map(r => r.email), names: Object.fromEntries(part.filter(r => r.name).map(r => [r.email, r.name])), source: 'import' }))
+      const groups = groupsOf(rows, EMAILS_PER_REQUEST)
+      for (const [i, part] of groups.entries()) {
+        out.push(...await callInvite({ batchId: bid, emails: part.map(r => r.email), names: Object.fromEntries(part.filter(r => r.name).map(r => [r.email, r.name])), source: 'import', part: i + 1, parts: groups.length }))
       }
       await reload(); return out
     },
 
-    // Super admin only (api/people.js checks again, and so does the database).
+    // Super admin only (functions/api/people.js checks again, and so does the database).
     setRole: async (userId, role) => { const r = await callPeople({ action: 'set_role', userId, role }); await reload(); return r },
     setSignIn: async (userId, on) => { const r = await callPeople({ action: 'sign_in', userId, on }); await reload(); return r },
-    sendReset: async userId => { const r = await callPeople({ action: 'reset_password', userId }); await reload(); return r },
     inviteStaff: async (email, role, name) => { const r = await callPeople({ action: 'invite_staff', email, role, name }); await reload(); return r },
 
     // A web sign-up request: add that person to the chosen batch and invite them.

@@ -23,7 +23,6 @@ function fakeSb({ profiles = {}, rpcErr = {}, banErr = null, inviteErr = null, u
     }),
     auth: {
       getUser: async token => ({ data: users[token] ? { user: users[token] } : null, error: users[token] ? null : { message: 'bad token' } }),
-      resetPasswordForEmail: async (email, opts) => { calls.push(['reset', email, opts.redirectTo]); return { error: null } },
       admin: {
         updateUserById: async (id, attrs) => { calls.push(['ban', id, attrs.ban_duration]); return { error: banErr } },
         inviteUserByEmail: async (email, opts) => {
@@ -89,19 +88,9 @@ test('switching on: lift the ban first, then the database', async () => {
   assert.equal((await handlePeople(fakeSb(), SA, { action: 'sign_in', userId: U, on: 'yes' }, SITE)).status, 400)
 })
 
-test('password reset sends Supabase\'s email, never a password, and is logged', async () => {
-  const profiles = { l: { id: U, email: 'l@example.com', role: 'learner', disabled_at: null }, m: { id: 'm', email: 'm@metadatum.example', role: 'mentor', disabled_at: null } }
-  let sb = fakeSb({ profiles })
-  let r = await handlePeople(sb, SA, { action: 'reset_password', userId: U }, SITE)
-  assert.equal(r.status, 200)
-  assert.equal(JSON.stringify(r.body).includes('password":'), false)
-  assert.deepEqual(sb.calls[0], ['reset', 'l@example.com', 'https://academy.example/'])
-  assert.deepEqual(sb.calls[1][1], 'server_log')
-  assert.equal(sb.calls[1][2].p_action, 'password_reset_sent')
-
-  profiles.l.disabled_at = '2026-12-18T00:00:00Z'
-  sb = fakeSb({ profiles })
-  r = await handlePeople(sb, SA, { action: 'reset_password', userId: U }, SITE)
+test('there are no password resets: sign-in is by emailed code only', async () => {
+  const sb = fakeSb({ profiles: { l: { id: U, email: 'l@example.com', role: 'learner', disabled_at: null } } })
+  const r = await handlePeople(sb, SA, { action: 'reset_password', userId: U }, SITE)
   assert.equal(r.status, 400)
   assert.equal(sb.calls.length, 0)
 })

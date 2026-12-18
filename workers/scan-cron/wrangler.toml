@@ -1,0 +1,15 @@
+# The nightly repo check (see README "Set up the repo check").
+# Deploy from this folder:  npx wrangler@4 deploy
+# Then set the secret:      npx wrangler@4 secret put CRON_SECRET   (the same value as in the Pages project)
+name = "metaacademy-scan-cron"
+main = "index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+# 17:00 UTC is 10:30 PM in India.
+[triggers]
+crons = ["0 17 * * *"]
+
+[vars]
+# The live app's address, without a slash at the end. Change it if you add your own domain.
+SITE_URL = "https://metaacademy.pages.dev"
