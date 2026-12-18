@@ -1,36 +1,32 @@
 // Vercel serverless function: POST /api/invite
 // Adds learners to a batch by email and sends each a Supabase invite email.
 // Runs on the server because sending invites needs the Supabase service role key,
-// which must never reach the browser. Only signed-in admins may call it.
+// which must never reach the browser. Only signed-in admins and super admins may call it.
+// The audit log records the admin as the person who added each learner.
 //
-// Body: { batchId, emails: [..], names?: { email: name }, requestId?, source?: 'admin' | 'web' }
+// Body: { batchId, emails: [..], names?: { email: name }, requestId?, source?: 'admin' | 'web' | 'import' (super admin only) }
 // Reply: { results: [{ email, status, message }] }
 //   status: invited | existing (had an account; sign-in link sent) | resent (already in this batch; sign-in link sent)
 //           | added_no_email (added, but the email failed) | skipped (not added; see message)
-import { createClient } from '@supabase/supabase-js'
+import { serverClient, NOT_SET_UP, bearer, requireRole, readBody, siteOf, ADMIN_ROLES } from '../lib/serverAuth.js'
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST' })
-  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !serviceKey) return res.status(500).json({ error: 'The server is missing SUPABASE_SERVICE_ROLE_KEY or the Supabase URL. See the README setup steps.' })
+  const sb = serverClient()
+  if (!sb) return res.status(500).json({ error: NOT_SET_UP })
 
-  const sb = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } })
+  // Who is calling? Must be a signed-in admin or super admin whose sign-in is on.
+  const who = await requireRole(sb, bearer(req), ADMIN_ROLES, 'add learners')
+  if (who.error) return res.status(who.status).json({ error: who.error })
 
-  // Who is calling? Must be a signed-in admin.
-  const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')
-  if (!token) return res.status(401).json({ error: 'Please sign in again.' })
-  const { data: who, error: whoErr } = await sb.auth.getUser(token)
-  if (whoErr || !who?.user) return res.status(401).json({ error: 'Please sign in again.' })
-  const { data: me } = await sb.from('profiles').select('role').eq('id', who.user.id).maybeSingle()
-  if (me?.role !== 'admin') return res.status(403).json({ error: 'Only admins can add learners.' })
-
-  let body = req.body
-  if (typeof body === 'string') { try { body = JSON.parse(body) } catch { body = {} } }
+  const body = readBody(req)
   const { batchId, names = {}, requestId, source = 'admin' } = body || {}
+  // Bulk import of an intern list (CSV or pasted) is a super admin job, and is written to the audit log as one entry too.
+  const importing = source === 'import'
+  if (importing && who.me.role !== 'super_admin') return res.status(403).json({ error: 'Only a super admin can import interns.' })
   const emails = [...new Set((Array.isArray(body?.emails) ? body.emails : []).map(e => String(e).trim().toLowerCase()).filter(e => EMAIL.test(e)))]
   if (!UUID.test(String(batchId || ''))) return res.status(400).json({ error: 'Pick a batch first.' })
   if (!emails.length) return res.status(400).json({ error: 'No valid email addresses.' })
@@ -43,8 +39,7 @@ export default async function handler(req, res) {
   const { count } = await sb.from('enrolments').select('id', { count: 'exact', head: true }).eq('batch_id', batchId)
   let taken = count || 0
 
-  const site = (process.env.SITE_URL || `https://${req.headers['x-forwarded-host'] || req.headers.host}`).replace(/\/$/, '')
-  const redirectTo = `${site}/`
+  const redirectTo = `${siteOf(req)}/`
   const sendLink = email => sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: redirectTo } })
 
   const results = []
@@ -64,7 +59,7 @@ export default async function handler(req, res) {
     }
     if (taken >= batch.seats) { results.push({ email, status: 'skipped', message: `${batch.name} is full.` }); continue }
 
-    const { error: insErr } = await sb.from('enrolments').insert({ batch_id: batchId, email, source: source === 'web' ? 'web' : 'admin' })
+    const { error: insErr } = await sb.rpc('server_add_enrolment', { p_actor: who.me.id, p_batch: batchId, p_email: email, p_source: source === 'web' ? 'web' : 'admin' })
     if (insErr) { results.push({ email, status: 'skipped', message: insErr.message }); continue }
     taken++
 
@@ -78,6 +73,12 @@ export default async function handler(req, res) {
       continue
     }
     results.push({ email, status: 'added_no_email', message: invErr.message })
+  }
+
+  if (importing) {
+    const added = results.filter(r => r.status !== 'skipped').length
+    await sb.rpc('server_log', { p_actor: who.me.id, p_action: 'learners_imported', p_target: null,
+      p_details: { batch_id: batchId, batch: batch.name, added, skipped: results.length - added } })
   }
 
   if (requestId && results.some(r => r.status !== 'skipped')) {

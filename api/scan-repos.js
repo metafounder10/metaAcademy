@@ -7,32 +7,26 @@
 //   - A signed-in admin, from the "Check repos now" buttons. Body: { enrolmentId?, batchId? } to check just one learner or batch.
 //
 // Server settings it needs: SUPABASE_SERVICE_ROLE_KEY, the Supabase URL, GITHUB_TOKEN (read-only), CRON_SECRET.
-import { createClient } from '@supabase/supabase-js'
+import { serverClient, NOT_SET_UP, bearer, requireRole, readBody, ADMIN_ROLES } from '../lib/serverAuth.js'
 import { makeGitHub, runScan } from '../lib/repoScan.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export default async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).json({ error: 'Use GET or POST' })
-  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !serviceKey) return res.status(500).json({ error: 'The server is missing SUPABASE_SERVICE_ROLE_KEY or the Supabase URL. See the README setup steps.' })
-  const sb = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } })
+  const sb = serverClient()
+  if (!sb) return res.status(500).json({ error: NOT_SET_UP })
 
   // Cron or admin?
-  const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')
+  const token = bearer(req)
   const cronSecret = process.env.CRON_SECRET
   const isCron = !!(cronSecret && token && token === cronSecret)
   if (!isCron) {
-    if (!token) return res.status(401).json({ error: 'Please sign in again.' })
-    const { data: who, error } = await sb.auth.getUser(token)
-    if (error || !who?.user) return res.status(401).json({ error: 'Please sign in again.' })
-    const { data: me } = await sb.from('profiles').select('role').eq('id', who.user.id).maybeSingle()
-    if (me?.role !== 'admin') return res.status(403).json({ error: 'Only admins can check repos.' })
+    const who = await requireRole(sb, token, ADMIN_ROLES, 'check repos')
+    if (who.error) return res.status(who.status).json({ error: who.error })
   }
 
-  let body = req.body
-  if (typeof body === 'string') { try { body = JSON.parse(body) } catch { body = {} } }
+  const body = readBody(req)
   const enrolmentId = !isCron && UUID.test(String(body?.enrolmentId || '')) ? body.enrolmentId : null
   const batchId = !isCron && UUID.test(String(body?.batchId || '')) ? body.batchId : null
 

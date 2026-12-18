@@ -172,11 +172,53 @@ export function seed() {
   const me = { id: 'me', batch: 'b2', name: 'Kavya Raman', email: 'kavya.raman@example.com', done: myDone.length, status: 'Active', access: true, lastActive: isoOf(t), quiz: null,
     repo: 'kavyar/client-hub', scan: { checkedAt: checked, ok: true, error: null, commits: 19, lastCommitAt: addDays(t, -1).toISOString(), lastCommitSha: '3f9c2ab', lastCommitMsg: 'Load sample clients' }, ms: myMs }
   students.unshift(me)
-  return { batches, students, myDone, lastScanAt: checked, signups: [
+  // Accounts: demo staff, plus every learner who has signed in (invited learners have an account too, as in the live app).
+  const staff = DEMO_STAFF.map(p => ({ ...p, lastActive: p.signInOff ? isoOf(addDays(t, -20)) : isoOf(addDays(t, -(p.id.charCodeAt(3) % 3))), batch: null }))
+  for (const x of students) x.userId = 'p-' + x.id
+  const people = [...staff, ...students.map(x => ({ id: x.userId, email: x.email, name: x.name, role: 'learner', signInOff: false, lastActive: x.lastActive, batch: x.batch }))]
+  return { batches, students, myDone, lastScanAt: checked, people, audit: seedAudit(t, batches, students), signups: [
     { name: 'Farhan Ali', email: 'farhan.ali@example.com', batch: 'b3', amount: 4999, mins: 12 },
     { name: 'Ritika Sen', email: 'ritika.sen@example.com', batch: 'b3', amount: 4999, mins: 47 },
     { name: 'Joel Mathew', email: 'joel.mathew@example.com', batch: 'b5', amount: 4999, mins: 95 },
   ] }
+}
+
+// Demo staff accounts. The first of each role is who you are when you sign in to the demo admin as that role.
+export const DEMO_STAFF = [
+  { id: 'st-asha', name: 'Asha Menon', email: 'asha.menon@metadatum.example', role: 'super_admin', signInOff: false },
+  { id: 'st-rahul', name: 'Rahul Iyer', email: 'rahul.iyer@metadatum.example', role: 'admin', signInOff: false },
+  { id: 'st-divya', name: 'Divya Krishnan', email: 'divya.krishnan@metadatum.example', role: 'admin', signInOff: false },
+  { id: 'st-karan', name: 'Karan Mehta', email: 'karan.mehta@metadatum.example', role: 'admin', signInOff: true },
+  { id: 'st-meera', name: 'Meera Pillai', email: 'meera.pillai@metadatum.example', role: 'mentor', signInOff: false },
+  { id: 'st-joel', name: 'Joel Joseph', email: 'joel.joseph@metadatum.example', role: 'mentor', signInOff: false },
+]
+export const demoStaffFor = role => DEMO_STAFF.find(p => p.role === role)
+
+// A few days of sample audit entries, newest first.
+function seedAudit(t, batches, students) {
+  const at = (days, h) => new Date(Date.now() - days * 864e5 - (13 - h) * 3600e3).toISOString() // h: hour order within the day
+  const by = id => DEMO_STAFF.find(p => p.id === id)
+  const b1 = batches.find(b => b.id === 'b1'), b2 = batches.find(b => b.id === 'b2'), b3 = batches.find(b => b.id === 'b3'), b5 = batches.find(b => b.id === 'b5')
+  const l = id => students.find(s => s.batch === id && s.status === 'Active') || students[0]
+  const inB5 = students.filter(s => s.batch === 'b5')
+  const rows = [
+    [0, 11, 'st-rahul', 'access_off', l('b2'), { batch_id: 'b2', batch: b2.name }],
+    [0, 10, 'st-asha', 'password_reset_sent', l('b3'), {}],
+    [1, 17, 'st-rahul', 'learner_moved', l('b3'), { from_batch_id: 'b2', from: b2.name, batch_id: 'b3', to: b3.name }],
+    [1, 12, 'st-asha', 'sign_in_off', { userId: 'st-karan', email: by('st-karan').email }, {}],
+    [2, 15, 'st-asha', 'learners_imported', null, { batch_id: 'b5', batch: b5.name, added: inB5.length, skipped: 1 }],
+    ...inB5.slice(0, 3).map(s => [2, 15, 'st-asha', 'learner_added', s, { batch_id: 'b5', batch: b5.name, source: 'admin' }]),
+    [3, 11, 'st-divya', 'learner_added', l('b3'), { batch_id: 'b3', batch: b3.name, source: 'web' }],
+    [4, 16, 'st-asha', 'staff_invited', { userId: 'st-joel', email: by('st-joel').email }, { role: 'mentor', new_account: true }],
+    [4, 16, 'st-asha', 'role_changed', { userId: 'st-joel', email: by('st-joel').email }, { from: 'learner', to: 'mentor' }],
+    [5, 10, 'st-asha', 'role_changed', { userId: 'st-divya', email: by('st-divya').email }, { from: 'mentor', to: 'admin' }],
+    [9, 14, 'st-rahul', 'learner_added', l('b1'), { batch_id: 'b1', batch: b1.name, source: 'admin' }],
+    [12, 9, null, 'role_changed', { userId: 'st-asha', email: by('st-asha').email }, { from: 'learner', to: 'super_admin' }],
+  ]
+  return rows.map(([d, h, actor, action, target, details], i) => ({
+    id: `seed${i}`, at: at(d, h), actorId: actor, actorEmail: actor ? by(actor).email : null, action,
+    targetId: target ? (target.userId || 'p-' + target.id) : null, targetEmail: target?.email || null, details,
+  }))
 }
 
 export const PRICE = 4999

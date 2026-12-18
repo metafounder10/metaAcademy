@@ -448,3 +448,8 @@ small.sub { display: block; color: var(--muted); font-size: 12px; margin-top: 3p
 .planlist div.is-open small { color: var(--ink) }
 .planlist div > span { flex: 1 }
 .repo-form > small.bad-text { flex-basis: 100% }
+
+/* Super admin: people, import and audit log */
+.import-sum { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 4px }
+.side-role { display: block; margin-top: 2px }
+.readonly-note { display: flex; gap: 8px; align-items: center }

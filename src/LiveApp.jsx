@@ -3,7 +3,7 @@
 //             /admin   admin sign-in and admin screens
 //             /join    public landing page and sign-up (no real payment yet)
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { sb, ARRIVED_BY, ARRIVAL_ERROR, loadCurriculum, loadProfile, loadLearnerStore, loadAdminStore, loadPublicStore, makeLiveActions } from './live.js'
+import { sb, ARRIVED_BY, ARRIVAL_ERROR, loadCurriculum, loadProfile, loadLearnerStore, loadAdminStore, loadPublicStore, makeLiveActions, isStaff } from './live.js'
 import { Student } from './Student.jsx'
 import { Admin } from './Admin.jsx'
 import { PublicSite } from './Public.jsx'
@@ -95,7 +95,8 @@ function SignIn({ admin, onJoin }) {
       if (!error) setMsg({ text: `If ${addr} has an account, a link to set a new password is on its way.` })
     }
     if (error) {
-      const t = /invalid login/i.test(error.message) ? 'That email and password do not match. Try again, or get a sign-in link by email.'
+      const t = /banned/i.test(error.message) ? 'Your sign-in is switched off. Please contact the metaAcademy team.'
+        : /invalid login/i.test(error.message) ? 'That email and password do not match. Try again, or get a sign-in link by email.'
         : /signups not allowed|not found|user not found/i.test(error.message) ? 'We could not find an account for that email. Ask the metaAcademy team to add you.'
         : error.message
       setMsg({ bad: true, text: t })
@@ -184,6 +185,8 @@ function LearnerLive({ userId, notify, onSignOut, nav }) {
   const load = useCallback(async () => {
     const profile = await loadProfile(userId)
     if (!profile) return setState({ gate: 'no-profile' })
+    if (profile.disabled_at) return setState({ gate: 'off', profile })
+    if (isStaff(profile.role)) return setState({ gate: 'staff', profile })
     const st = await loadLearnerStore(profile)
     if (st.gate) return setState({ gate: st.gate, profile, info: st })
     setStore(st); setState({ profile })
@@ -200,11 +203,12 @@ function LearnerLive({ userId, notify, onSignOut, nav }) {
       <p className="muted">Course access is closed now. If you need more time, please contact the metaAcademy team.</p>
     </Gate>
   )
+  if (state.gate === 'off') return <Gate title="Your sign-in is switched off" onSignOut={onSignOut}><p className="muted">Your progress is kept. Please contact the metaAcademy team to switch it back on.</p></Gate>
   if (state.gate === 'paused') return <Gate title="Your access is paused" onSignOut={onSignOut}><p className="muted">Your course access is switched off for now. Please contact the metaAcademy team.</p></Gate>
   if (state.gate) return (
-    <Gate title={state.profile?.role === 'admin' ? 'This is an admin account' : 'You are not in a batch yet'} onSignOut={onSignOut}>
-      {state.profile?.role === 'admin'
-        ? <><p className="muted">Admin accounts are not enrolled in a course.</p><button className="btn primary block" onClick={() => nav('/admin')}>Go to admin</button></>
+    <Gate title={state.gate === 'staff' ? 'This is a staff account' : 'You are not in a batch yet'} onSignOut={onSignOut}>
+      {state.gate === 'staff'
+        ? <><p className="muted">Staff accounts (super admins, admins and mentors) are not enrolled in a course.</p><button className="btn primary block" onClick={() => nav('/admin')}>Go to admin</button></>
         : <p className="muted">Your account is set up, but no batch has been assigned. Please ask the metaAcademy team to add you.</p>}
     </Gate>
   )
@@ -214,25 +218,27 @@ function LearnerLive({ userId, notify, onSignOut, nav }) {
 function AdminLive({ userId, email, notify, onSignOut, nav }) {
   const [state, setState] = useState({ loading: true })
   const [store, setStore] = useState(null)
-  const reload = useCallback(async () => setStore(await loadAdminStore()), [])
-  useEffect(() => {
-    (async () => {
-      const profile = await loadProfile(userId)
-      if (profile?.role !== 'admin') return setState({ gate: true })
-      await reload(); setState({})
-    })().catch(e => setState({ error: e.message }))
-  }, [userId, reload])
+  const [role, setRole] = useState(null)
+  const reload = useCallback(async () => {
+    // Read the role again each time, so a role change by a super admin shows up at the next refresh.
+    const profile = await loadProfile(userId)
+    if (!profile || profile.disabled_at || !isStaff(profile.role)) { setState({ gate: profile?.disabled_at ? 'off' : 'none' }); return }
+    setRole(profile.role)
+    setStore(await loadAdminStore(profile.role))
+  }, [userId])
+  useEffect(() => { reload().then(() => setState(s => (s.gate ? s : {}))).catch(e => setState({ error: e.message })) }, [reload])
   const act = useMemo(() => safe(makeLiveActions({ reload, setStore, userId }), notify), [reload, userId, notify])
 
   if (state.loading) return <Loading text="Loading admin…" />
   if (state.error) return <Gate title="Something went wrong" onSignOut={onSignOut}><p className="notice bad">{state.error}</p><button className="btn primary block" onClick={() => location.reload()}>Try again</button></Gate>
+  if (state.gate === 'off') return <Gate title="Your sign-in is switched off" onSignOut={onSignOut}><p className="muted">Please contact a metaAcademy super admin.</p></Gate>
   if (state.gate) return (
     <Gate title="No admin access" onSignOut={onSignOut}>
       <p className="muted">{email} is not an admin. If you are a learner, go to your course.</p>
       <button className="btn primary block" onClick={() => nav('/')}>Go to my course</button>
     </Gate>
   )
-  return <Admin store={store} act={act} onSignOut={onSignOut} who={email} />
+  return <Admin store={store} act={act} onSignOut={onSignOut} who={email} role={role} meId={userId} />
 }
 
 function PublicLive({ notify, onGoSignIn }) {

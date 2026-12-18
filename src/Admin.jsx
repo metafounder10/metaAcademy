@@ -2,11 +2,15 @@ import React, { useMemo, useState } from 'react'
 import { PHASES, UNITS, DURATIONS, SEATS, PRICE, schedule, durationOf, fmtDate, parseISO, today, isoOf, pct, paceOf, paceNote, PACES, STATUS, opened, dayOf, endOf, milestonesOf, describeCheck, nextIn } from './data.js'
 import { Icon, Logo, Ring, Bar, Avatar, Pill, Modal, ago } from './ui.jsx'
 import { doneIdsOf } from './mockApi.js'
+import { People, AuditLog, ROLE_LABEL } from './People.jsx'
+
+const DEMO_STAFF = [['super_admin', 'Super admin', 'Everything, plus people, roles and the audit log'], ['admin', 'Admin', 'Runs batches and learners'], ['mentor', 'Mentor', 'Sees everything, changes nothing']]
 
 export function AdminSignIn({ onSignIn }) {
+  const [role, setRole] = useState('super_admin')
   return (
     <div className="auth admin-auth">
-      <form className="admin-box" onSubmit={e => { e.preventDefault(); onSignIn() }}>
+      <form className="admin-box" onSubmit={e => { e.preventDefault(); onSignIn(role) }}>
         <Logo sub="Admin" />
         <h1>Admin sign-in</h1>
         <p className="muted">For metadatum staff who run batches.</p>
@@ -14,38 +18,52 @@ export function AdminSignIn({ onSignIn }) {
         <input id="a-email" type="email" defaultValue="admin@metadatum.example" required />
         <label htmlFor="a-pw">Password</label>
         <input id="a-pw" type="password" defaultValue="demo-password" required />
+        <label>Demo: sign in as</label>
+        <div className="seg wide" role="radiogroup" aria-label="Demo role">
+          {DEMO_STAFF.map(([id, l, note]) => <button type="button" key={id} role="radio" aria-checked={role === id} title={note} className={role === id ? 'on' : ''} onClick={() => setRole(id)}>{l}</button>)}
+        </div>
+        <p className="muted small">{DEMO_STAFF.find(x => x[0] === role)[2]}.</p>
         <button className="btn primary block" type="submit"><Icon n="shield" />Sign in to admin</button>
-        <p className="muted small">Demo: any details work.</p>
+        <p className="muted small">Demo: any email and password work.</p>
       </form>
     </div>
   )
 }
 
-const NAV = [['dash', 'Dashboard', 'chart'], ['batches', 'Batches', 'layers'], ['learners', 'Learners', 'users'], ['signups', 'Sign-ups and payments', 'card']]
+const NAV = [['dash', 'Dashboard', 'chart'], ['batches', 'Batches', 'layers'], ['learners', 'Learners', 'users'], ['signups', 'Sign-ups and payments', 'card', 'manage'],
+  ['people', 'People', 'shield', 'people'], ['audit', 'Audit log', 'list', 'people']]
 
-export function Admin({ store, act, onSignOut, who }) {
+// role: super_admin | admin | mentor. Mentors see everything but change nothing; only super admins manage people.
+// The database and the server functions enforce the same rules; this only hides what a role can't use.
+export function Admin({ store, act, onSignOut, who, role = 'admin', meId }) {
   const [view, setView] = useState({ v: 'dash' })
   const [learner, setLearner] = useState(null)
   const go = v => { setView(v); window.scrollTo(0, 0) }
-  const ctx = { store, act, go, showLearner: setLearner }
+  const can = { manage: role === 'admin' || role === 'super_admin', people: role === 'super_admin' }
+  const ctx = { store, act, go, showLearner: setLearner, can, meId, role }
+  const nav = NAV.filter(x => !x[3] || can[x[3]])
+  const v = nav.some(x => x[0] === view.v) || view.v === 'batch' ? view.v : 'dash'
   return (
     <div className="admin">
       <aside className="side">
         <Logo sub="Admin" />
         <nav>
-          {NAV.map(([id, l, ic]) => (
-            <button key={id} className={view.v === id || (id === 'batches' && view.v === 'batch') ? 'on' : ''} onClick={() => go({ v: id })}><Icon n={ic} />{l}</button>
+          {nav.map(([id, l, ic]) => (
+            <button key={id} className={v === id || (id === 'batches' && v === 'batch') ? 'on' : ''} onClick={() => go({ v: id })}><Icon n={ic} />{l}</button>
           ))}
         </nav>
-        {who && <p className="small muted side-who">{who}</p>}
+        <p className="small muted side-who">{who}{who && <br />}<span className="side-role">Signed in as {(ROLE_LABEL[role] || role).toLowerCase()}</span></p>
         <button className="side-out" onClick={onSignOut}><Icon n="out" />Sign out</button>
       </aside>
       <main className="amain">
-        {view.v === 'dash' && <Dashboard ctx={ctx} />}
-        {view.v === 'batches' && <Batches ctx={ctx} create={view.create} />}
-        {view.v === 'batch' && <BatchDetail ctx={ctx} id={view.id} />}
-        {view.v === 'learners' && <Learners ctx={ctx} />}
-        {view.v === 'signups' && <Signups ctx={ctx} />}
+        {!can.manage && <p className="notice readonly-note"><Icon n="lock" s={16} />You are signed in as a mentor: you can see every batch, learner and repo, but not change them.</p>}
+        {v === 'dash' && <Dashboard ctx={ctx} />}
+        {v === 'batches' && <Batches ctx={ctx} create={can.manage && view.create} />}
+        {v === 'batch' && <BatchDetail ctx={ctx} id={view.id} />}
+        {v === 'learners' && <Learners ctx={ctx} />}
+        {v === 'signups' && <Signups ctx={ctx} />}
+        {v === 'people' && <People ctx={ctx} />}
+        {v === 'audit' && <AuditLog ctx={ctx} />}
       </main>
       {learner && <LearnerModal ctx={ctx} id={learner} onClose={() => setLearner(null)} />}
     </div>
@@ -66,7 +84,7 @@ const batchHints = batches => batches.flatMap(b => {
 })
 
 export function Dashboard({ ctx }) {
-  const { store, act, go, showLearner } = ctx
+  const { store, act, go, showLearner, can } = ctx
   const active = store.students.filter(s => s.status === 'Active')
   const running = store.batches.filter(b => b.status === 'running')
   const inRunning = active.filter(s => running.some(b => b.id === s.batch))
@@ -81,8 +99,8 @@ export function Dashboard({ ctx }) {
   return (
     <>
       <header className="ahead"><div><h1>Dashboard</h1><p className="muted">{fmtDate(today(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p></div>
-        <button className="btn primary" onClick={() => go({ v: 'batches', create: true })}><Icon n="plus" />New batch</button></header>
-      {hints.map(h => <p key={h.b.id} className="notice hint"><span>{h.text}</span><button className="btn ghost sm" onClick={() => go({ v: 'batch', id: h.b.id })}>{h.act}</button></p>)}
+        {can.manage && <button className="btn primary" onClick={() => go({ v: 'batches', create: true })}><Icon n="plus" />New batch</button>}</header>
+      {can.manage && hints.map(h => <p key={h.b.id} className="notice hint"><span>{h.text}</span><button className="btn ghost sm" onClick={() => go({ v: 'batch', id: h.b.id })}>{h.act}</button></p>)}
       <div className="kpis">
         {[['Active learners', active.length, `${inRunning.length} in running batches`],
           ['Batches running', running.length, `${store.batches.filter(b => b.status === 'upcoming').length} upcoming · ${store.batches.filter(b => b.status === 'ended').length} ended`],
@@ -139,7 +157,7 @@ export function Dashboard({ ctx }) {
             ))}
             {act.live && !pending.length && <li className="muted">No requests waiting.</li>}
           </ul>
-          <button className="linkbtn" onClick={() => go({ v: 'signups' })}>See all sign-ups</button>
+          {can.manage && <button className="linkbtn" onClick={() => go({ v: 'signups' })}>See all sign-ups</button>}
         </section>
       </div>
     </>
@@ -158,7 +176,7 @@ function RepoCard({ ctx, learners }) {
   const list = [...failing.map(r => ({ ...r, why: 'Check failed', tone: 'bad' })), ...unlinked.map(r => ({ ...r, why: 'No repo linked', tone: 'bad' })), ...missing.filter(r => !failing.includes(r)).map(r => ({ ...r, why: `${r.m.missing.length} missing`, tone: r.m.missing.length > 1 ? 'bad' : 'ok' }))]
   return (
     <section className="card">
-      <div className="card-head"><h2>Project repos</h2><ScanButton ctx={ctx} label="Check all repos now" /></div>
+      <div className="card-head"><h2>Project repos</h2>{ctx.can.manage && <ScanButton ctx={ctx} label="Check all repos now" />}</div>
       <p className="muted small">The app checks each learner's GitHub repo every night for the milestones that have opened. Last check: {when(store.lastScanAt)}.</p>
       <div className="minis">
         {[['Repos linked', `${linked.length}/${due.length}`, 'Learners with a milestone due'], ['All due milestones found', linked.length - missing.length, 'Learners up to date'], ['Missing a milestone', missing.length, 'At least one not found yet'], ['No repo yet', unlinked.length, 'Need to link one']].map(([l, v, sub]) => <div key={l}><small>{l}</small><b>{v}</b><em>{sub}</em></div>)}
@@ -205,12 +223,12 @@ function BatchCard({ b, store, onOpen }) {
 }
 
 export function Batches({ ctx, create }) {
-  const { store, act, go } = ctx
+  const { store, act, go, can } = ctx
   const [creating, setCreating] = useState(!!create)
   return (
     <>
       <header className="ahead"><div><h1>Batches</h1><p className="muted">Up to {SEATS} learners per batch. Each batch runs the same course over the length you choose.</p></div>
-        <button className="btn primary" onClick={() => setCreating(true)}><Icon n="plus" />New batch</button></header>
+        {can.manage && <button className="btn primary" onClick={() => setCreating(true)}><Icon n="plus" />New batch</button>}</header>
       <div className="bgrid">{store.batches.map(b => <BatchCard key={b.id} b={b} store={store} onOpen={() => go({ v: 'batch', id: b.id })} />)}</div>
       {!store.batches.length && <p className="muted">No batches yet. Create the first one to start adding learners.</p>}
       {creating && <NewBatch onClose={() => setCreating(false)} onCreate={async b => { const id = await act.createBatch(b); if (id) { setCreating(false); go({ v: 'batch', id }) } }} />}
@@ -260,7 +278,7 @@ function NewBatch({ onClose, onCreate }) {
 }
 
 export function BatchDetail({ ctx, id }) {
-  const { store, act, go, showLearner } = ctx
+  const { store, act, go, showLearner, can } = ctx
   const b = batchOf(store, id) || { id, name: 'Batch', kind: '', start: '2026-01-01', duration: 'd22', seats: 0, status: 'upcoming' }
   const [q, setQ] = useState('')
   const [inviting, setInviting] = useState(false)
@@ -281,14 +299,14 @@ export function BatchDetail({ ctx, id }) {
       <button className="back" onClick={() => go({ v: 'batches' })}><Icon n="back" />All batches</button>
       <header className="ahead">
         <div><h1>{b.name} <Pill tone={STATUS_TONE[b.status]}>{STATUS[b.status]}</Pill></h1><p className="muted">{b.kind} batch · {longDate(parseISO(b.start))} to {longDate(endOf(b))}{day ? ` · today is Day ${day}` : ''}</p></div>
-        <div className="row-btns">
+        {can.manage && <div className="row-btns">
           {b.status === 'upcoming' && <button className="btn primary" onClick={() => setConfirm('start')}><Icon n="play" />Start batch</button>}
           {b.status === 'running' && <button className="btn ghost" onClick={() => setConfirm('end')}><Icon n="lock" />End batch</button>}
           {ended && <button className="btn ghost" onClick={() => setConfirm('reopen')}>Reopen batch</button>}
           {!ended && <button className="btn primary" onClick={() => setInviting(true)}><Icon n="mail" />Add learners by email</button>}
-        </div>
+        </div>}
       </header>
-      {hint && <p className="notice hint"><span>{hint.text}</span></p>}
+      {hint && can.manage && <p className="notice hint"><span>{hint.text}</span></p>}
       {ended && <p className="notice">This batch has ended{b.endedAt ? ` (${when(b.endedAt)})` : ''}. Learners can't open the course or change progress. Reopen it to give them access again.</p>}
       <div className="kpis">
         {[['Seats filled', `${ss.length}/${b.seats}`], ['Active', actv.length], ['Invited, not started', ss.length - actv.length], ['Average progress', `${avg}%`],
@@ -296,17 +314,17 @@ export function BatchDetail({ ctx, id }) {
       </div>
       <section className="card">
         <div className="card-head"><h2>Schedule</h2>
-          {!ended && <label className="toggle"><input type="checkbox" checked={!!b.open} onChange={e => upd({ open: e.target.checked })} /> Open for web sign-ups</label>}</div>
+          {!ended && can.manage && <label className="toggle"><input type="checkbox" checked={!!b.open} onChange={e => upd({ open: e.target.checked })} /> Open for web sign-ups</label>}</div>
         <p className="muted small">The same {UNITS.length} topics, spread over the length you pick. Each topic opens on its day; learners can go back to any open topic.</p>
-        {ended ? <p><b>{durationOf(b.duration).label}</b></p> : <DurationPicker value={b.duration} onChange={v => upd({ duration: v })} start={b.start} />}
+        {ended || !can.manage ? <p><b>{durationOf(b.duration).label}</b>{b.open && !ended ? ' · open for web sign-ups' : ''}</p> : <DurationPicker value={b.duration} onChange={v => upd({ duration: v })} start={b.start} />}
         <button className="linkbtn" onClick={() => setPlan(p => !p)}>{plan ? 'Hide' : 'Show'} the day-by-day plan</button>
         {plan && <div className="planlist">{UNITS.map((u, i) => <div key={u.id} className={i < n ? 'is-open' : ''}><small>{fmtDate(dates[i], { weekday: 'short', day: 'numeric', month: 'short' })}</small><span>Day {u.n} · {u.title}{u.check ? ` · checks ${describeCheck(u.check)}` : ''}</span>{i < n ? <Pill tone="good">Open</Pill> : <Pill>Locked</Pill>}</div>)}</div>}
       </section>
       <section className="card">
         <div className="card-head"><h2>Learners</h2>
-          <div className="row-btns">{b.status === 'running' && <ScanButton ctx={ctx} label="Check this batch's repos" opts={{ batchId: id }} sm />}
+          <div className="row-btns">{b.status === 'running' && can.manage && <ScanButton ctx={ctx} label="Check this batch's repos" opts={{ batchId: id }} sm />}
             <div className="search"><Icon n="search" s={16} /><input aria-label="Search learners" placeholder="Search name, email or repo" value={q} onChange={e => setQ(e.target.value)} /></div></div></div>
-        <LearnerTable list={list} store={store} onOpen={showLearner} onAccess={setAccess} />
+        <LearnerTable list={list} store={store} onOpen={showLearner} onAccess={can.manage ? setAccess : undefined} />
       </section>
       {inviting && <Invite b={b} free={b.seats - ss.length} live={act.live} onClose={() => setInviting(false)} onAdd={emails => act.addLearners(id, emails)} />}
       {confirm && <StatusConfirm b={b} kind={confirm} learners={ss.length} onClose={() => setConfirm(null)}
@@ -351,7 +369,7 @@ function LearnerTable({ list, store, onOpen, onAccess, showBatch }) {
               const b = batchOf(store, s.batch), pc = paceOf(s, b), ds = doneIdsOf(store, s), cu = nextIn(ds)
               return (
                 <tr key={s.id}>
-                  <td><button className="who" onClick={() => onOpen(s.id)}><Avatar name={s.name} s={30} /><span><b>{s.name}</b><small>{s.email}</small></span></button></td>
+                  <td><button className="who" onClick={() => onOpen(s.id)}><Avatar name={s.name} s={30} /><span><b>{s.name}</b><small>{s.email}</small></span></button>{s.signInOff && <Pill tone="bad">Sign-in off</Pill>}</td>
                   {showBatch && <td>{b.name}</td>}
                   <td><span className="tprog"><Bar value={pct(s.done)} color="var(--accent)" /><small>{pct(s.done)}%</small></span></td>
                   <td>{!cu ? 'Finished' : `Day ${cu.n}: ${cu.title}`}</td>
@@ -441,7 +459,7 @@ export function Learners({ ctx }) {
 }
 
 export function LearnerModal({ ctx, id, onClose }) {
-  const { store, act } = ctx
+  const { store, act, can } = ctx
   const s = store.students.find(x => x.id === id)
   if (!s) return null
   const b = batchOf(store, s.batch), pc = paceOf(s, b), dates = schedule(b.start, b.duration), n = opened(b)
@@ -453,7 +471,9 @@ export function LearnerModal({ ctx, id, onClose }) {
       <div className="lm">
         <div className="lm-head"><Avatar name={s.name} s={52} /><div><h2>{s.name}</h2><p className="muted">{s.email}</p></div><Ring value={pct(doneIds.size)} size={84} stroke={9} /></div>
         <div className="lm-facts">
-          <div><small>Batch</small><select aria-label="Move to batch" value={s.batch} onChange={e => move(e.target.value)}>{store.batches.map(x => <option key={x.id} value={x.id}>{x.name}{x.status === 'ended' ? ' (ended)' : ''}</option>)}</select></div>
+          <div><small>Batch</small>{can.manage
+            ? <select aria-label="Move to batch" value={s.batch} onChange={e => move(e.target.value)}>{store.batches.map(x => <option key={x.id} value={x.id}>{x.name}{x.status === 'ended' ? ' (ended)' : ''}</option>)}</select>
+            : <b>{b.name}</b>}{s.signInOff && <Pill tone="bad">Sign-in off</Pill>}</div>
           <div><small>Pace</small><Pill tone={pc.tone}>{pc.label}</Pill>{paceNote(pc) && <small className="sub">{paceNote(pc)}</small>}</div>
           <div><small>Project milestones</small><b>{m.found.length} of {m.due.length} found</b></div>
           <div><small>Final assessment</small><b>{s.quiz ? `${s.quiz}%` : 'Not taken'}</b></div>
@@ -474,8 +494,8 @@ export function LearnerModal({ ctx, id, onClose }) {
 }
 
 function RepoPanel({ ctx, s, b, m }) {
-  const { act } = ctx
-  const [edit, setEdit] = useState(!s.repo)
+  const { act, can } = ctx
+  const [edit, setEdit] = useState(!s.repo && can.manage)
   const [val, setVal] = useState(s.repo || '')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -496,16 +516,16 @@ function RepoPanel({ ctx, s, b, m }) {
           {s.repo && <button type="button" className="btn ghost sm" onClick={() => { setEdit(false); setVal(s.repo); setErr('') }}>Cancel</button>}
           {err && <small className="bad-text">{err}</small>}
         </form>
-      ) : (
+      ) : !s.repo ? <p className="muted">No repo linked yet.</p> : (
         <div className="repo-line">
           <a href={`https://github.com/${s.repo}`} target="_blank" rel="noopener noreferrer"><Icon n="git" s={16} />{s.repo}</a>
-          <button className="linkbtn" onClick={() => setEdit(true)}>Change</button>
-          {b.status === 'running' && s.access && <ScanButton ctx={ctx} label="Check now" opts={{ enrolmentId: s.id }} sm />}
+          {can.manage && <button className="linkbtn" onClick={() => setEdit(true)}>Change</button>}
+          {can.manage && b.status === 'running' && s.access && <ScanButton ctx={ctx} label="Check now" opts={{ enrolmentId: s.id }} sm />}
         </div>
       )}
       {s.repo && <p className="small muted">{!sc ? 'Not checked yet. The nightly check, or Check now, reads it.' : <>
         Checked {when(sc.checkedAt)}. {sc.ok ? <>{sc.commits ?? 0} commits{sc.lastCommitAt && <>; last {daysAgo(sc.lastCommitAt)}: “{sc.lastCommitMsg}”{sc.lastCommitSha ? ` (${sc.lastCommitSha.slice(0, 7)})` : ''}</>}.</> : <span className="bad-text">{sc.error}</span>}</>}</p>}
-      {!s.repo && <p className="small muted">Learners link their own repo from their Progress page, or you can add it here. Changing the repo clears its old results.</p>}
+      {!s.repo && can.manage && <p className="small muted">Learners link their own repo from their Progress page, or you can add it here. Changing the repo clears its old results.</p>}
       <ul className="msl">
         {m.all.map(u => {
           const r = s.ms?.[u.id], isDue = m.due.includes(u)

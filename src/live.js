@@ -57,7 +57,7 @@ const mapMs = rows => Object.fromEntries(rows.map(m => [m.topic_id, { done: m.do
 // Loading data
 // ---------------------------------------------------------------------------
 export async function loadProfile(userId) {
-  const { data, error } = await sb.from('profiles').select('id, email, full_name, role, last_active_at').eq('id', userId).maybeSingle()
+  const { data, error } = await sb.from('profiles').select('id, email, full_name, role, last_active_at, disabled_at').eq('id', userId).maybeSingle()
   fail(error, 'Loading your profile')
   return data
 }
@@ -91,17 +91,27 @@ export async function loadLearnerStore(profile) {
   }
 }
 
-// Everything the admin screens show, from live tables.
-export async function loadAdminStore() {
+export const STAFF_ROLES = ['mentor', 'admin', 'super_admin']
+export const isStaff = role => STAFF_ROLES.includes(role)
+
+// Everything the admin screens show, from live tables. Super admins also get every account and the audit log.
+export async function loadAdminStore(role = 'admin') {
+  const superAdmin = role === 'super_admin'
   const [batches, enrolments, profiles, completions, requests, scans, results] = await Promise.all([
     fetchAll(() => sb.from('batches').select('*').order('start_date', { ascending: false }), 'Loading batches'),
     fetchAll(() => sb.from('enrolments').select('id, batch_id, email, user_id, access, final_score, created_at, github_repo').order('created_at'), 'Loading learners'),
-    fetchAll(() => sb.from('profiles').select('id, email, full_name, role, last_active_at'), 'Loading profiles'),
+    fetchAll(() => sb.from('profiles').select('id, email, full_name, role, last_active_at, disabled_at, created_at'), 'Loading profiles'),
     fetchAll(() => sb.from('completions').select('user_id, topic_id, completed_at'), 'Loading progress'),
     fetchAll(() => sb.from('signup_requests').select('*').order('created_at', { ascending: false }), 'Loading sign-ups'),
     fetchAll(() => sb.from('repo_scans').select('*').order('enrolment_id'), 'Loading repo checks'),
     fetchAll(() => sb.from('milestone_results').select('enrolment_id, topic_id, done, done_at, detail, checked_at').order('enrolment_id').order('topic_id'), 'Loading milestones'),
   ])
+  let audit = []
+  if (superAdmin) {
+    const { data, error } = await sb.from('audit_log').select('*').order('at', { ascending: false }).limit(500)
+    fail(error, 'Loading the audit log')
+    audit = data.map(a => ({ id: a.id, at: a.at, actorId: a.actor_id, actorEmail: a.actor_email, action: a.action, targetId: a.target_id, targetEmail: a.target_email, details: a.details || {} }))
+  }
   const scanBy = new Map(scans.map(r => [r.enrolment_id, r]))
   const msBy = new Map()
   for (const m of results) { if (!msBy.has(m.enrolment_id)) msBy.set(m.enrolment_id, []); msBy.get(m.enrolment_id).push(m) }
@@ -121,13 +131,15 @@ export async function loadAdminStore() {
     return {
       id: e.id, userId: e.user_id, batch: e.batch_id,
       name: p?.full_name || nameFromEmail(e.email), email: e.email,
-      done: done.length, status: p?.last_active_at ? 'Active' : 'Invited', access: e.access,
+      done: done.length, status: p?.last_active_at ? 'Active' : 'Invited', access: e.access, signInOff: !!p?.disabled_at,
       lastActive: dayOf(p?.last_active_at), quiz: e.final_score,
       repo: e.github_repo, scan: mapScan(scanBy.get(e.id)), ms: mapMs(msBy.get(e.id) || []),
     }
   })
   const signups = requests.map(r => ({ id: r.id, name: r.full_name, email: r.email, phone: r.phone, batch: r.batch_id, status: r.status, at: r.created_at }))
-  return { batches: batches.map(mapBatch), students, doneBy, signups, myDone: [], lastScanAt }
+  const enrolledBy = new Map(enrolments.filter(e => e.user_id).map(e => [e.user_id, e.batch_id]))
+  const people = superAdmin ? profiles.map(p => ({ id: p.id, email: p.email, name: p.full_name || nameFromEmail(p.email), role: p.role, signInOff: !!p.disabled_at, lastActive: dayOf(p.last_active_at), batch: enrolledBy.get(p.id) || null })) : []
+  return { batches: batches.map(mapBatch), students, doneBy, signups, myDone: [], lastScanAt, people, audit }
 }
 
 // Open batches for the public sign-up page.
@@ -153,6 +165,7 @@ async function callApi(path, body, what) {
   return out
 }
 const callInvite = async body => (await callApi('/api/invite', body, 'Invite')).results || []
+const callPeople = body => callApi('/api/people', body, 'Saving')
 
 // reload: fetches the screen's data again after a change. setStore: for instant updates.
 export function makeLiveActions({ reload, setStore, userId }) {
@@ -219,6 +232,22 @@ export function makeLiveActions({ reload, setStore, userId }) {
 
     // Adds each email to the batch and sends a Supabase invite email (server side, see api/invite.js).
     addLearners: async (bid, emails) => { const r = await callInvite({ batchId: bid, emails }); await reload(); return r },
+
+    // Interns from a list (CSV or pasted), with names. Sent in groups of 200, the most the server takes at once.
+    importLearners: async (bid, rows) => {
+      const out = []
+      for (let i = 0; i < rows.length; i += 200) {
+        const part = rows.slice(i, i + 200)
+        out.push(...await callInvite({ batchId: bid, emails: part.map(r => r.email), names: Object.fromEntries(part.filter(r => r.name).map(r => [r.email, r.name])), source: 'import' }))
+      }
+      await reload(); return out
+    },
+
+    // Super admin only (api/people.js checks again, and so does the database).
+    setRole: async (userId, role) => { const r = await callPeople({ action: 'set_role', userId, role }); await reload(); return r },
+    setSignIn: async (userId, on) => { const r = await callPeople({ action: 'sign_in', userId, on }); await reload(); return r },
+    sendReset: async userId => { const r = await callPeople({ action: 'reset_password', userId }); await reload(); return r },
+    inviteStaff: async (email, role, name) => { const r = await callPeople({ action: 'invite_staff', email, role, name }); await reload(); return r },
 
     // A web sign-up request: add that person to the chosen batch and invite them.
     approveSignup: async (req, bid) => {
